@@ -1,0 +1,35 @@
+:: StoryTitle
+The last crossing
+
+:: StoryData
+{"ifid":"81E6285D-E92B-48BD-A44D-1B36E7EF960B","format":"Harlowe","format-version":"3.3.9","start":"Jetty"}
+
+:: Jetty
+Cloud hides the far bank. Mara can protect the paper manifest or get the bell rope to Ivo before the boat leaves. She has one dry hand.
+
+[[Wrap the manifest->Manifest]]
+[[Carry the rope->Rope]]
+
+:: Manifest
+Mara folds the paper inside her coat. By the time she reaches the slip, the rope is underwater. Ivo holds out his hand.
+
+[[Show him the missing name->Paper ending]]
+
+:: Rope
+Mara loops the rope over her shoulder. The manifest turns to pulp against the stones. At the slip she hands Ivo the dry end.
+
+[[Ring before the gate closes->Bell ending]]
+
+:: Paper ending
+The boat leaves in silence. At the inquiry Mara can name the missing passenger. She cannot say the bell ever rang.
+
+[[Try the other choice->Jetty]]
+
+<a href="https://github.com/EthanYoQ/Pagekin/tree/master/docs/examples/author-field-kit/twine">Read and edit the five passages on GitHub</a>
+
+:: Bell ending
+The pilot hears two strokes and waits. At the inquiry Mara can say why the boat stayed. She cannot name the missing passenger.
+
+[[Try the other choice->Jetty]]
+
+<a href="https://github.com/EthanYoQ/Pagekin/tree/master/docs/examples/author-field-kit/twine">Read and edit the five passages on GitHub</a>

@@ -1,0 +1,637 @@
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import { join } from 'node:path'
+
+import { FAKE_MODEL, FIXTURE_PROSE } from './fake-model.mjs'
+import * as blueprint from './pages/blueprint.mjs'
+import * as chapterView from './pages/chapter-view.mjs'
+import * as runSheet from './pages/run-sheet.mjs'
+import * as shell from './pages/shell.mjs'
+import * as stage from './pages/stage.mjs'
+import { afterIpc, contrastFailures, firstLine, seedStageSample, untilGateHolds } from './scenarios.mjs'
+import { STAGE_SAMPLE, stageChapterTitle } from './stage-sample.mjs'
+
+const NEXT = 3
+
+const PAGE_CONTRAST = [
+  ['.stage-bp-h1', 4.5], ['.stage-bp-plan-name', 4.5], ['.stage-bp-title', 4.5], ['.stage-bp-ctl', 4.5], ['.stage-bp-person', 4.5],
+  ['.stage-bp-field > label', 4.5], ['.stage-bp-eyebrow', 3], ['.stage-bp-plan-no', 3], ['.stage-bp-plan-top', 3],
+  ['.stage-bp-plan-status', 3], ['.stage-bp-card-status', 3],
+  ['.stage-bp-field > label em', 3], ['.stage-bp-role select', 4.5], ['.pi-split .pi-btn', 4.5],
+  ['.stage-bp-bridge > summary', 4.5], ['.stage-bp-bridge > summary em', 3], ['.stage-bp-bridge > summary small', 3],
+  ['.stage-bp-pov', 4.5], ['.stage-bp-carry', 4.5],
+]
+
+const withKeeperInChapter3 = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
+  assert.equal((await invoke(page, 'db:blueprint-upsert', { chapterNumber: 3, title: STAGE_SAMPLE.titles[2], role: '发展',
+    purpose: '推进灯塔与沉船的线索', keyEvents: '林岚在灯塔里找到新的线索', characters: ['林岚', '守塔人'],
+    userGuidance: '前半章只写钟声，不写人脸。' }, path, session)).success, true)
+} })
+
+const withChapter4End = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
+  const current = await invoke(page, 'db:blueprint-get', 4, path, session)
+  assert.equal((await invoke(page, 'db:blueprint-upsert', { ...current, endState: '守塔人答应带林岚去看三十年前的值班日志' }, path, session)).success, true)
+} })
+
+const RELATION_PLAN = { role: '发展', purpose: '推进灯塔与沉船的线索', keyEvents: '林岚在灯塔里找到新的线索', characters: ['林岚', '守塔人'], suspenseHook: '', userGuidance: '', notes: '', notesUpdatedAt: '',
+  relationshipHints: [{ from: '林岚', to: '守塔人', relation: '亲密同伴' }] }
+
+const withRelationConflict = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
+  const roster = await invoke(page, 'db:character-roster-read', path, session)
+  const heroine = roster.entries.find(entry => entry.name === '林岚')
+  assert.equal((await invoke(page, 'db:character-roster-commit', { operationId: randomUUID(), expectedRevision: roster.revision, expectedIdentityRevision: roster.identityRevision,
+    schemaVersion: 1, intent: 'manual_edit', entries: [...roster.entries, { characterId: `draft:${randomUUID()}`, name: '守塔人', role: 'supporting', gender: '', age: '', appearance: '', personality: '',
+      background: '', abilities: '', motivation: '', relationships: [{ targetCharacterId: heroine.characterId, target: '林岚', relation: '决裂' }], arc: '', notes: '' }] }, path, session)).success, true)
+  const committed = await invoke(page, 'db:blueprint-commit-range', { mode: 'replace-range', operationId: randomUUID(), startChapter: 3, endChapter: 5, blueprints: [
+    { chapterNumber: 3, title: STAGE_SAMPLE.titles[2], ...RELATION_PLAN },
+    { chapterNumber: 4, title: STAGE_SAMPLE.titles[3], ...RELATION_PLAN, relationshipHints: [] },
+    { chapterNumber: 5, title: STAGE_SAMPLE.titles[4], ...RELATION_PLAN },
+  ] }, path, session)
+  assert.equal(committed.success, true, committed.failure?.code)
+} })
+
+async function injectDeadKeeper(app) {
+  const wrapped = await app.evaluate(({ ipcMain }) => {
+    const handlers = ipcMain._invokeHandlers
+    if (!(handlers instanceof Map) || !handlers.has('db:continuity-list-before')) return false
+    globalThis.__driveContinuityOriginal = handlers.get('db:continuity-list-before')
+    handlers.set('db:continuity-list-before', () => [{
+      draftId: 1, chapterNumber: 1, chapterTitle: '旧港', chapterNotes: '守塔人死于第一章的风暴。',
+      source: { draftId: 1, finalizationId: 'drive-fixture', chapterNumber: 1, contentHash: 'a'.repeat(64) },
+      sourceStatus: 'current',
+      facts: [{ category: 'character-state', entities: ['守塔人'], statement: '守塔人已经死亡。', sourceChapter: 1, evidence: '守塔人在风暴里没有再回来。' }],
+    }])
+    return true
+  })
+  assert.ok(wrapped, '能在主进程里替换连续性事实的读取')
+}
+
+function restoreContinuity(app) {
+  return app.evaluate(({ ipcMain }) => ipcMain._invokeHandlers.set('db:continuity-list-before', globalThis.__driveContinuityOriginal))
+}
+
+export async function proseRequest(fake, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs
+  while (!fake.chats.some(chat => chat.kind === 'prose')) {
+    assert.ok(Date.now() < deadline, `${timeoutMs} ms 内假模型没有收到写正文的请求`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  return fake.chats
+}
+
+async function msFromClick(page, target, readySelector, readyText) {
+  await page.evaluate(({ readySelector, readyText }) => {
+    let clickedAt = null
+    let handledMs = null
+    window.addEventListener('click', () => { clickedAt ??= performance.now() }, { capture: true, once: true })
+    document.addEventListener('click', () => { handledMs ??= performance.now() - clickedAt }, { once: true })
+    window.__driveReady = new Promise((resolve, reject) => {
+      let expired = false
+      const deadline = setTimeout(() => {
+        expired = true
+        reject(new Error('20 秒内没有出现'))
+      }, 20_000)
+      const tick = frameAt => {
+        if (expired) return
+        const checkAt = performance.now()
+        const shown = [...document.querySelectorAll(readySelector)].some(node =>
+          (readyText === null || (node instanceof HTMLInputElement ? node.value : node.textContent).includes(readyText)) && node.getClientRects().length > 0)
+        if (clickedAt !== null && shown) {
+          clearTimeout(deadline)
+          const round = value => Math.round(value * 10) / 10
+          resolve({ ms: Math.round(performance.now() - clickedAt), handledMs: round(handledMs), frameMs: round(frameAt - clickedAt), layoutMs: round(performance.now() - checkAt) })
+        } else requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
+  }, { readySelector, readyText })
+  await target.click()
+  return page.evaluate(() => window.__driveReady)
+}
+
+const TIMING_CHAPTERS = 300
+
+const withManyBlueprints = context => seedStageSample(context, { totalChapters: TIMING_CHAPTERS, beforeReload: async ({ page, invoke, path, session }) => {
+  const blueprints = Array.from({ length: TIMING_CHAPTERS - STAGE_SAMPLE.titles.length }, (_, index) => {
+    const chapterNumber = STAGE_SAMPLE.titles.length + index + 1
+    return { chapterNumber, title: `远航之${chapterNumber}`, role: '发展', purpose: '推进灯塔与沉船的线索',
+      keyEvents: '林岚在灯塔里找到新的线索', characters: ['林岚'], suspenseHook: '', userGuidance: '', notes: '' }
+  })
+  assert.equal((await invoke(page, 'db:blueprint-upsert-many', blueprints, path, session)).success, true)
+} })
+
+const FILLED_CHAPTER = 5
+const NULL_CHAPTER = 6
+const FILLED_FIELDS = { userGuidance: '第 5 章只写雾，不写人脸。', suspenseHook: '第 5 章结尾钟声停了。', notes: '第 5 章要点：钟绳上的纸条。' }
+
+const withFilledChapter = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path: projectPath, session }) => {
+  const current = await invoke(page, 'db:blueprint-get', FILLED_CHAPTER, projectPath, session)
+  assert.equal(current?.chapterNumber, FILLED_CHAPTER, `示例作品有第 ${FILLED_CHAPTER} 章蓝图`)
+  assert.equal((await invoke(page, 'db:blueprint-upsert', { ...current, ...FILLED_FIELDS }, projectPath, session)).success, true)
+  assert.deepEqual(await rawBlueprintRow(projectPath, NULL_CHAPTER), { user_guidance: null, suspense_hook: null, notes: null, title: stageChapterTitle(NULL_CHAPTER) },
+    `第 ${NULL_CHAPTER} 章的作者字段在库里是 NULL`)
+} })
+
+async function rawBlueprintRow(projectPath, chapterNumber) {
+  const { DatabaseSync } = await import('node:sqlite')
+  const file = join(projectPath, '.ai-novel', 'project.db')
+  assert.ok(fs.existsSync(file), `有项目库 ${file}`)
+  const db = new DatabaseSync(file, { readOnly: true })
+  try {
+    const row = db.prepare('SELECT user_guidance, suspense_hook, notes, title FROM blueprints WHERE chapter_number = ?').get(chapterNumber)
+    assert.ok(row, `库里有第 ${chapterNumber} 章蓝图行`)
+    return { ...row }
+  } finally { db.close() }
+}
+
+const chapterCard = (page, chapterNumber) => page.getByRole('region', { name: `第 ${chapterNumber} 章蓝图` })
+const nullChapterCard = page => chapterCard(page, NULL_CHAPTER)
+const RELATION_NOTICE = '第 5 章蓝图把 林岚 和 守塔人 写成「亲密同伴」，但第 3 章起两人是「决裂」。'
+const RELATION_BASIS = '依据：你的设定 · 决裂'
+
+async function saveChapter(page, chapterNumber) {
+  await blueprint.open(page)
+  await blueprint.planItem(page, chapterNumber).click()
+  await chapterCard(page, chapterNumber).waitFor({ state: 'visible' })
+  await page.getByRole('button', { name: '保存此章' }).click()
+}
+
+async function authorFields(page, chapterNumber) {
+  await blueprint.planItem(page, chapterNumber).click()
+  const card = chapterCard(page, chapterNumber)
+  await card.waitFor({ state: 'visible' })
+  return {
+    userGuidance: await card.getByRole('textbox', { name: /^作者微操指导/ }).inputValue(),
+    suspenseHook: await card.getByRole('textbox', { name: /^悬念钩子/ }).inputValue(),
+    notes: await (await blueprint.notesBox(card)).inputValue(),
+  }
+}
+
+async function nullChapterFieldsAfterFilled(page) {
+  assert.deepEqual(await authorFields(page, FILLED_CHAPTER), FILLED_FIELDS, `第 ${FILLED_CHAPTER} 章显示自己的作者字段`)
+  return authorFields(page, NULL_CHAPTER)
+}
+
+async function saveOnExitWithoutClosing(app, page) {
+  const wrapped = await app.evaluate(({ ipcMain }) => {
+    const handlers = ipcMain._invokeHandlers
+    if (!(handlers instanceof Map) || typeof handlers.get('window:resolve-close') !== 'function') return false
+    const original = handlers.get('window:resolve-close')
+    globalThis.__driveResolveClose = original
+    globalThis.__driveProceeded = false
+    handlers.set('window:resolve-close', (event, requestId, decision) => {
+      if (decision !== 'proceed') return original(event, requestId, decision)
+      globalThis.__driveProceeded = true
+      return { success: true }
+    })
+    return true
+  })
+  assert.ok(wrapped, '能在主进程里替换退出放行的处理函数')
+  const exit = stage.exitDialog(page)
+  try {
+    await shell.requestWindowClose(app)
+    await exit.waitFor({ state: 'visible' })
+    await exit.getByRole('button', { name: '保存并退出' }).click()
+    for (const deadline = Date.now() + 20_000; !(await app.evaluate(() => globalThis.__driveProceeded)); await page.waitForTimeout(50)) {
+      assert.ok(Date.now() < deadline, '20 秒内保存并退出没有走到放行退出')
+    }
+  } finally {
+    await app.evaluate(({ ipcMain }) => ipcMain._invokeHandlers.set('window:resolve-close', globalThis.__driveResolveClose))
+  }
+  await exit.getByText('取消', { exact: true }).click()
+  await exit.waitFor({ state: 'hidden' })
+  await stage.saveStatus(page).getByText('已保存').waitFor({ state: 'visible' })
+}
+
+export const BLUEPRINT_SCENARIOS = {
+  'blueprint-null-field': { model: false, setup: withFilledChapter, run: async context => {
+    const { app, page, samplePath, shoot } = context
+    const empty = { userGuidance: '', suspenseHook: '', notes: '' }
+    const raw = () => rawBlueprintRow(samplePath, NULL_CHAPTER)
+    const measured = {}
+    await blueprint.open(page)
+    measured.afterSwitch = await nullChapterFieldsAfterFilled(page)
+    await shoot('blueprint-null-field-switched')
+    measured.afterSwitchBack = await nullChapterFieldsAfterFilled(page)
+    await blueprint.pageMenu(page, '重新加载蓝图')
+    measured.afterReload = await authorFields(page, NULL_CHAPTER)
+
+    await nullChapterFieldsAfterFilled(page)
+    await stage.stageButton(page, '设定').click()
+    await stage.tabList(page).getByRole('tab', { name: /^设定/, selected: true }).waitFor({ state: 'visible' })
+    await blueprint.plan(page).waitFor({ state: 'hidden' })
+    measured.dbAfterLeaving = await raw()
+
+    await blueprint.open(page)
+    await nullChapterFieldsAfterFilled(page)
+    await blueprint.titleInput(page).fill('第二盏灯亮起')
+    await stage.saveWithCtrlS(page)
+    measured.dbAfterOtherFieldSave = await raw()
+
+    await nullChapterFieldsAfterFilled(page)
+    await blueprint.titleInput(page).fill('第二盏灯又亮起')
+    await saveOnExitWithoutClosing(app, page)
+    measured.dbAfterExitSave = await raw()
+
+    await nullChapterFieldsAfterFilled(page)
+    await nullChapterCard(page).getByRole('textbox', { name: /^作者微操指导/ }).press('End')
+    await page.keyboard.type('补一句')
+    await (await blueprint.notesBox(nullChapterCard(page))).press('End')
+    await page.keyboard.type('补一条')
+    await stage.saveWithCtrlS(page)
+    measured.dbAfterTyping = await raw()
+
+    await context.restart()
+    const reopened = context.page
+    await stage.openAfterRestart(reopened, STAGE_SAMPLE.name)
+    await blueprint.open(reopened)
+    measured.afterRestart = await nullChapterFieldsAfterFilled(reopened)
+    await nullChapterCard(reopened).getByRole('textbox', { name: /^作者微操指导/ }).scrollIntoViewIfNeeded()
+
+    assert.deepEqual(measured, {
+      afterSwitch: empty,
+      afterSwitchBack: empty,
+      afterReload: empty,
+      dbAfterLeaving: { user_guidance: null, suspense_hook: null, notes: null, title: stageChapterTitle(NULL_CHAPTER) },
+      dbAfterOtherFieldSave: { user_guidance: '', suspense_hook: '', notes: '', title: '第二盏灯亮起' },
+      dbAfterExitSave: { user_guidance: '', suspense_hook: '', notes: '', title: '第二盏灯又亮起' },
+      dbAfterTyping: { user_guidance: '补一句', suspense_hook: '', notes: '补一条', title: '第二盏灯又亮起' },
+      afterRestart: { ...empty, userGuidance: '补一句', notes: '补一条' },
+    }, `作者字段为 NULL 的章节既不显示也不写入上一章的作者字段：${JSON.stringify(measured)}`)
+    return measured
+  } },
+
+  'blueprint-finalize-next': { model: true, setup: context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
+    for (const draft of await invoke(page, 'db:draft-list', 4, path, session)) {
+      assert.equal((await invoke(page, 'db:draft-delete', draft.id, path, session)).success, true)
+    }
+    assert.equal((await invoke(page, 'config:set', { autoOpenNextChapterAfterFinalize: true })).success, true)
+  } }), run: async ({ page }) => {
+    await chapterView.finalize(page, 3, { untilReadOnly: false })
+    await blueprint.popover(page).waitFor({ state: 'visible', timeout: 60_000 })
+    assert.equal(await chapterView.title(page).innerText(), stageChapterTitle(4), '定稿后落到第 4 章的单章视图')
+    const write = chapterView.view(page).getByRole('button', { name: '写作此章', exact: true })
+    const toggle = chapterView.view(page).getByRole('button', { name: '本次写作选项', expanded: true })
+    const popoverId = await blueprint.popover(page).getAttribute('id')
+    const [writeBox, toggleBox, popoverBox] = await Promise.all([write.boundingBox(), toggle.boundingBox(), blueprint.popover(page).boundingBox()])
+    const attached = Math.abs(popoverBox.y - (toggleBox.y + toggleBox.height) - 6) <= 1 || Math.abs(toggleBox.y - (popoverBox.y + popoverBox.height) - 6) <= 1
+    assert.deepEqual([await toggle.getAttribute('aria-controls'), Math.abs(writeBox.y - toggleBox.y) <= 1, attached], [popoverId, true, true],
+      `弹层由这一章「写作此章」旁的选项按钮打开，贴着它展开：${JSON.stringify({ writeBox, toggleBox, popoverBox })}`)
+    assert.equal(await page.getByRole('dialog').count(), 1, '只弹出写作弹层，不再弹旧的创作对话框')
+  } },
+  'blueprint-regression': { model: true, setup: withKeeperInChapter3, run: async ({ page, fake }) => {
+    await blueprint.open(page)
+    await blueprint.writeNext(page)
+    const chats = await proseRequest(fake)
+    const prose = chats.find(chat => chat.kind === 'prose')
+    const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+    await stage.waitForProse(page, firstLine(FIXTURE_PROSE))
+    return {
+      requests: chats.map(chat => ({ kind: chat.kind, model: chat.model, sha256: digest(chat.messages) })),
+      proseModel: prose.model,
+      proseMessages: prose.messages,
+    }
+  } },
+
+  'blueprint-page': { model: false, setup: withChapter4End, run: async ({ page }) => {
+    await blueprint.open(page)
+    await blueprint.planItem(page, 5).click()
+    await blueprint.titleInput(page).waitFor({ state: 'visible' })
+    assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), '逐章规划')
+    assert.equal(await blueprint.writeButton(page).innerText(), `写第 ${NEXT} 章`)
+    assert.equal(await blueprint.plan(page).getByRole('listitem').count(), STAGE_SAMPLE.titles.length)
+    assert.equal(await blueprint.titleInput(page).inputValue(), STAGE_SAMPLE.titles[4])
+    const primaries = await stage.root(page).locator('.stage-bp-head .pi-btn--primary').count()
+    assert.equal(primaries, 2, '页头只有写下一章这一个拆分主按钮（主按钮与箭头）')
+    const bridge = page.getByRole('region', { name: '第 5 章蓝图' }).locator('.stage-bp-bridge')
+    await bridge.locator('summary').click()
+    await bridge.getByRole('button', { name: '沿用第 4 章的终点' }).waitFor({ state: 'visible' })
+    assert.equal(await bridge.locator('summary').evaluate(node => getComputedStyle(node).rowGap), '2px', '衔接区标题与说明行距按设计为 2px')
+    assert.deepEqual(await contrastFailures(page, PAGE_CONTRAST), [], '蓝图页文字对比度不足')
+  } },
+
+  'blueprint-popover': { model: false, setup: seedStageSample, run: async ({ page }) => {
+    await blueprint.open(page)
+    await blueprint.openWriteOptions(page)
+    const popover = blueprint.popover(page)
+    assert.deepEqual(await popover.locator('label').allTextContents(), ['本次模型 只用于这一次', '作者微操指导 可选', '知识库检索关键词 可选'])
+    assert.equal(await popover.locator('details').evaluate(node => node.open), false, '检索关键词收在折叠的「更多」里')
+    assert.equal(await page.getByRole('dialog').count(), 1, '只有一个小弹层，没有大表单')
+    assert.match(await popover.getByRole('combobox').inputValue(), new RegExp(FAKE_MODEL.id))
+  } },
+
+  'blueprint-relation-conflict': { model: false, setup: withRelationConflict, run: async ({ page }) => {
+    await saveChapter(page, 5)
+    await page.getByText(RELATION_NOTICE).waitFor({ state: 'visible' })
+    await page.getByText(RELATION_BASIS).waitFor({ state: 'visible' })
+    for (const name of ['这是有意安排', '全书都不再提示', '去看这个角色']) await page.getByRole('button', { name }).waitFor({ state: 'visible' })
+    await stage.saveStatus(page).getByText('已保存').waitFor({ state: 'visible' })
+  } },
+
+  'blueprint-relation-jump': { model: false, setup: withRelationConflict, run: async ({ page }) => {
+    await saveChapter(page, 5)
+    await page.getByRole('button', { name: '去看这个角色' }).click()
+    await page.getByRole('region', { name: '角色档案' }).getByRole('heading', { level: 1, name: '守塔人' }).waitFor({ state: 'visible' })
+  } },
+
+  'blueprint-relation-edited': { model: false, setup: withRelationConflict, run: async ({ app, page }) => {
+    await saveChapter(page, 5)
+    await page.getByText(RELATION_BASIS).waitFor({ state: 'visible' })
+    await chapterCard(page, 5).getByRole('textbox', { name: /^作者微操指导/ }).fill('这一章作者自己改过。')
+    await stage.saveStatus(page).getByText('未保存').waitFor({ state: 'visible' })
+    await afterIpc(app, page, 'db:continuity-list-before', () => page.getByRole('button', { name: '保存此章' }).click())
+    await stage.saveStatus(page).getByText('已保存').waitFor({ state: 'visible' })
+    assert.equal(await page.getByText(RELATION_BASIS).count(), 0, '作者改过这一章后回执不再代表作者的安排，不提示')
+  } },
+
+  'blueprint-relation-write': { model: true, setup: withRelationConflict, run: async ({ page }) => {
+    await blueprint.open(page)
+    await blueprint.writeNext(page)
+    await blueprint.preflight(page).waitFor({ state: 'visible' })
+    await blueprint.preflight(page).getByText('第 3 章蓝图把 林岚 和 守塔人 写成「亲密同伴」，但第 3 章起两人是「决裂」。').waitFor({ state: 'visible' })
+  } },
+
+  'blueprint-death-notice': { model: false, setup: withKeeperInChapter3, run: async ({ app, page }) => {
+    await injectDeadKeeper(app)
+    await saveChapter(page, 3)
+    await page.getByText(/“守塔人”处于死亡终态/).waitFor({ state: 'visible' })
+    await page.getByText('依据：第 1 章 · 守塔人在风暴里没有再回来。').waitFor({ state: 'visible' })
+    await page.getByRole('button', { name: '这是有意安排' }).waitFor({ state: 'visible' })
+    assert.equal(await page.getByRole('button', { name: '去看这个角色' }).count(), 0, '死亡提示不带去角色的按钮')
+    await stage.saveStatus(page).getByText('已保存').waitFor({ state: 'visible' })
+  }, after: async ({ app }) => {
+    await restoreContinuity(app)
+  } },
+
+  'blueprint-relation-exempted': { model: false, setup: withRelationConflict, run: async ({ app, page }) => {
+    await saveChapter(page, 5)
+    await page.getByText(RELATION_BASIS).waitFor({ state: 'visible' })
+    await page.getByRole('button', { name: '这是有意安排' }).click()
+    await page.getByText('已记下，这一章不再提示。').waitFor({ state: 'visible' })
+    await page.getByRole('button', { name: '撤销' }).waitFor({ state: 'visible' })
+    assert.equal(await page.getByText(RELATION_BASIS).count(), 0, '豁免后这一章不再提示')
+    await afterIpc(app, page, 'db:continuity-list-before', () => page.getByRole('button', { name: '保存此章' }).click())
+    assert.equal(await page.getByText(RELATION_BASIS).count(), 0, '再次保存也不提示：豁免已写进库')
+  } },
+
+  'blueprint-preflight': { model: true, setup: withKeeperInChapter3, run: async ({ app, page, fake }) => {
+    await injectDeadKeeper(app)
+    await blueprint.open(page)
+    await blueprint.writeNext(page)
+    await blueprint.preflight(page).waitFor({ state: 'visible' })
+    await blueprint.popover(page).getByText(/“守塔人”处于死亡终态/).waitFor({ state: 'visible' })
+    assert.equal(fake.chats.length, 0, '有提醒时不开始写')
+    for (const name of ['这是有意安排', '仅本次忽略', '改蓝图后重检']) await blueprint.preflight(page).getByRole('button', { name }).waitFor({ state: 'visible' })
+  }, after: async ({ app, page, fake }) => {
+    await restoreContinuity(app)
+    await blueprint.preflight(page).getByRole('button', { name: '仅本次忽略' }).click()
+    await runSheet.waitUntilOpen(page)
+    await proseRequest(fake)
+    await runSheet.waitForRunDone(page)
+  } },
+
+  'blueprint-clear': { model: false, setup: seedStageSample, run: async ({ page }) => {
+    await blueprint.open(page)
+    await blueprint.pageMenu(page, '清空全部蓝图…')
+    const confirm = blueprint.confirmDialog(page, '清空全部蓝图？')
+    await confirm.getByText(`将删除全部 ${STAGE_SAMPLE.titles.length} 章蓝图`).waitFor({ state: 'visible' })
+    await confirm.getByRole('button', { name: '清空全部' }).click()
+    await blueprint.emptyHeading(page).waitFor({ state: 'visible' })
+    assert.equal(await blueprint.plan(page).count(), 0, '清空后没有章节规划列表')
+    await page.getByRole('button', { name: 'AI 生成蓝图' }).waitFor({ state: 'visible' })
+  } },
+
+  'blueprint-save': { model: false, setup: seedStageSample, run: async ({ page }) => {
+    await blueprint.open(page)
+    await blueprint.planItem(page, 6).click()
+    await blueprint.titleInput(page).fill('第二盏灯亮起')
+    await stage.saveStatus(page).getByText('未保存').waitFor({ state: 'visible' })
+    assert.equal(await stage.root(page).getByText('未保存', { exact: true }).count(), 1, '只有顶栏一处未保存提示')
+    await page.keyboard.press('ControlOrMeta+S')
+    await stage.saveStatus(page).getByText('已保存').waitFor({ state: 'visible' })
+    await blueprint.pageMenu(page, '重新加载蓝图')
+    await blueprint.planItem(page, 6).getByText('第二盏灯亮起').waitFor({ state: 'visible' })
+  } },
+
+  'blueprint-overwrite': { model: false, setup: seedStageSample, run: async ({ page }) => {
+    await blueprint.open(page)
+    await blueprint.openGenerate(page)
+    const dialog = blueprint.generateDialog(page)
+    await dialog.getByRole('button', { name: '覆盖' }).click()
+    await dialog.getByText('已有蓝图会被覆盖，开始前再确认一次').waitFor({ state: 'visible' })
+    await dialog.getByRole('button', { name: '开始生成' }).click()
+    const confirm = blueprint.confirmDialog(page, '覆盖已有蓝图？')
+    await confirm.getByText(`已有的 ${STAGE_SAMPLE.titles.length} 章蓝图会被新蓝图替换`).waitFor({ state: 'visible' })
+    assert.equal(await page.getByRole('dialog').count(), 1, '覆盖确认不叠在生成对话框上')
+  }, after: async ({ page }) => {
+    await blueprint.confirmDialog(page, '覆盖已有蓝图？').getByRole('button', { name: '取消' }).click()
+    await blueprint.generateDialog(page).getByRole('button', { name: '开始生成' }).waitFor({ state: 'visible' })
+    assert.equal(await blueprint.generateDialog(page).getByRole('alert').count(), 0, '取消覆盖不当作错误')
+    await blueprint.generateDialog(page).getByRole('button', { name: '取消' }).click()
+    assert.equal(await blueprint.plan(page).getByRole('listitem').count(), STAGE_SAMPLE.titles.length, '取消覆盖后蓝图不变')
+  } },
+
+  'blueprint-batch': { model: true, setup: context => seedStageSample(context, { landOnChapter3: false, beforeReload: async ({ page, invoke, path, session }) => {
+    for (const chapterNumber of [3, 4]) {
+      for (const draft of await invoke(page, 'db:draft-list', chapterNumber, path, session)) {
+        assert.equal((await invoke(page, 'db:draft-delete', draft.id, path, session)).success, true)
+      }
+    }
+  } }), run: async ({ page, fake }) => {
+    fake.gate.hold()
+    await blueprint.open(page)
+    await blueprint.startBatch(page, 4)
+    await runSheet.waitUntilOpen(page)
+    await untilGateHolds(fake.gate)
+    const card = runSheet.sheet(page).getByRole('article').filter({ hasText: '批量' }).first()
+    await card.waitFor({ state: 'visible' })
+    await runSheet.sheet(page).getByRole('button', { name: '暂停批量创作' }).waitFor({ state: 'visible' })
+    return { cards: await runSheet.activeTitles(page) }
+  }, after: async ({ page, fake }) => {
+    await runSheet.sheet(page).getByRole('button', { name: /^取消「/ }).click()
+    fake.gate.release()
+    await runSheet.anyCard(page).filter({ hasText: /^上一次运行/ }).waitFor({ state: 'visible', timeout: 60_000 })
+  } },
+
+  'blueprint-recover': { model: true, setup: context => seedStageSample(context, { totalChapters: 16 }), run: async ({ page, shoot }) => {
+    await blueprint.open(page)
+    await blueprint.generateRange(page, 13, 16)
+    await runSheet.waitUntilOpen(page)
+    const notice = page.getByRole('status').filter({ hasText: '有一份蓝图恢复稿' })
+    await notice.waitFor({ state: 'visible', timeout: 60_000 })
+    await shoot('blueprint-recover-notice')
+    await notice.getByRole('button', { name: '编辑恢复稿' }).click()
+    await stage.tab(page, '蓝图恢复稿').waitFor({ state: 'visible' })
+    const recovery = page.getByLabel('蓝图恢复')
+    await recovery.getByRole('button', { name: '保存恢复蓝图' }).waitFor({ state: 'visible' })
+    const proceed = recovery.getByRole('button', { name: '继续生成缺少的章节' })
+    await proceed.waitFor({ state: 'visible' })
+    assert.equal(await proceed.isEnabled(), true, '恢复稿里可以接着生成缺少的章节')
+    const remainingText = await recovery.getByText(/待完成第 \d+ 至 \d+ 章/).innerText()
+    return { remaining: remainingText.match(/待完成第 \d+ 至 \d+ 章[^。]*。/)?.[0] ?? remainingText }
+  }, after: async ({ page, fake }) => {
+    const before = fake.chats.length
+    await page.getByLabel('蓝图恢复').getByRole('button', { name: '继续生成缺少的章节' }).click()
+    const deadline = Date.now() + 30_000
+    while (fake.chats.length === before) {
+      assert.ok(Date.now() < deadline, '继续生成没有发出模型请求')
+      await page.waitForTimeout(200)
+    }
+  } },
+
+  'blueprint-recover-kept': { model: true, setup: context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
+    const current = await invoke(page, 'db:blueprint-get', 1, path, session)
+    assert.equal((await invoke(page, 'db:blueprint-upsert', { ...current, endState: '守塔人把值班日志锁进铁箱', povCharacter: '林岚' }, path, session)).success, true)
+  } }), run: async ({ page, shoot }) => {
+    await blueprint.open(page)
+    await blueprint.openGenerate(page)
+    const dialog = blueprint.generateDialog(page)
+    await dialog.getByLabel('本次蓝图章数').fill('2')
+    await dialog.getByRole('button', { name: '覆盖' }).click()
+    await dialog.getByRole('button', { name: '开始生成' }).click()
+    await blueprint.confirmDialog(page, '覆盖已有蓝图？').getByRole('button', { name: '覆盖并生成' }).click()
+    await blueprint.continuePastArchitectureWarning(page)
+    await runSheet.waitUntilOpen(page)
+    const notice = page.getByRole('status').filter({ hasText: '有一份蓝图恢复稿' })
+    await notice.waitFor({ state: 'visible', timeout: 60_000 })
+    await notice.getByRole('button', { name: '编辑恢复稿' }).click()
+    await stage.tab(page, '蓝图恢复稿').waitFor({ state: 'visible' })
+    const recovery = page.getByLabel('蓝图恢复')
+    await recovery.locator('.cm-content').click()
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.insertText(JSON.stringify([{ chapterNumber: 1, title: STAGE_SAMPLE.titles[0], role: '发展', purpose: '推进灯塔线索',
+      keyEvents: '林岚沿着潮汐表继续追查沉船的来历', characters: ['林岚'], relationships: [], suspenseHook: '雾钟又在深夜响起',
+      startState: '林岚在码头等潮水退去', endState: '恢复稿里改写的终点' }]))
+    await recovery.getByRole('button', { name: '保存恢复蓝图' }).click()
+    const kept = recovery.getByRole('status').filter({ hasText: '这些衔接项保留了原先定好的内容' })
+    await kept.waitFor({ state: 'visible' })
+    const observed = await kept.innerText()
+    await shoot('blueprint-recover-kept')
+    assert.match(observed, /本章终点：第 1 章；视角人物：第 1 章。要改请到章节蓝图的「前后衔接与视角」里改。/u)
+    assert.doesNotMatch(observed, /本章起点/u, '作者新写、库里原本没有的起点照常写入，不算保留')
+    return { notice: observed }
+  } },
+
+  'blueprint-recover-kept-long': { model: true, setup: context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
+    for (let chapterNumber = 1; chapterNumber <= 10; chapterNumber++) {
+      const current = await invoke(page, 'db:blueprint-get', chapterNumber, path, session)
+      assert.equal((await invoke(page, 'db:blueprint-upsert', { ...current, startState: `第${chapterNumber}章库里的起点`, endState: `第${chapterNumber}章库里的终点`,
+        mustAvoid: `第${chapterNumber}章库里的禁写`, povCharacter: '林岚' }, path, session)).success, true)
+    }
+  } }), run: async ({ page, shoot }) => {
+    await page.setViewportSize({ width: 1024, height: 640 })
+    await blueprint.open(page)
+    await blueprint.openGenerate(page)
+    const dialog = blueprint.generateDialog(page)
+    await dialog.getByLabel('本次蓝图章数').fill('10')
+    await dialog.getByRole('button', { name: '覆盖' }).click()
+    await dialog.getByRole('button', { name: '开始生成' }).click()
+    await blueprint.confirmDialog(page, '覆盖已有蓝图？').getByRole('button', { name: '覆盖并生成' }).click()
+    await blueprint.continuePastArchitectureWarning(page)
+    await runSheet.waitUntilOpen(page)
+    const notice = page.getByRole('status').filter({ hasText: '有一份蓝图恢复稿' })
+    await notice.waitFor({ state: 'visible', timeout: 60_000 })
+    await notice.getByRole('button', { name: '编辑恢复稿' }).click()
+    await stage.tab(page, '蓝图恢复稿').waitFor({ state: 'visible' })
+    await runSheet.sheet(page).getByRole('button', { name: '收起运行侧页' }).first().click()
+    await runSheet.sheet(page).waitFor({ state: 'hidden' })
+    const recovery = page.getByLabel('蓝图恢复')
+    await recovery.locator('.cm-content').click()
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.insertText(JSON.stringify(Array.from({ length: 10 }, (_, index) => ({ chapterNumber: index + 1, title: STAGE_SAMPLE.titles[index],
+      role: '发展', purpose: '推进灯塔线索', keyEvents: '林岚沿着潮汐表继续追查沉船的来历', characters: ['林岚'], relationships: [], suspenseHook: '雾钟又在深夜响起',
+      startState: '恢复稿里的起点', endState: '恢复稿里的终点', mustAvoid: '恢复稿里的禁写' }))))
+    await page.getByLabel('保存到第几章').fill('10')
+    await recovery.getByRole('button', { name: '保存恢复蓝图' }).click()
+    const kept = recovery.getByRole('status').filter({ hasText: '这些衔接项保留了原先定好的内容' })
+    await kept.waitFor({ state: 'visible' })
+    const observed = await kept.innerText()
+    const editorBox = await recovery.locator('.cm-editor').boundingBox()
+    await shoot('blueprint-recover-kept-long')
+    assert.match(observed, /本章起点：第 1、2、3、4、5、6、7、8、9、10 章；本章终点：第 1、2、3、4、5、6、7、8、9、10 章；本章不要写：第 1、2、3、4、5、6、7、8、9、10 章；视角人物：第 1、2、3、4、5、6、7、8、9、10 章。/u)
+    const noticeBox = await kept.boundingBox()
+    assert.ok(noticeBox && noticeBox.y + noticeBox.height <= 640, '最小窗口里提示完整可见')
+    assert.ok(editorBox && editorBox.height >= 80, `最小窗口、十章四项都保留时编辑器仍可见：${editorBox?.height}`)
+    return { notice: observed, noticeHeight: noticeBox?.height, editorHeight: editorBox?.height }
+  } },
+
+  'blueprint-recover-error-en': { model: true, setup: context => seedStageSample(context, { totalChapters: 16 }), run: async ({ page, shoot }) => {
+    await blueprint.open(page)
+    await blueprint.generateRange(page, 13, 16)
+    await runSheet.waitUntilOpen(page)
+    const notice = page.getByRole('status').filter({ hasText: '有一份蓝图恢复稿' })
+    await notice.waitFor({ state: 'visible', timeout: 60_000 })
+    await notice.getByRole('button', { name: '编辑恢复稿' }).click()
+    await stage.tab(page, '蓝图恢复稿').waitFor({ state: 'visible' })
+    await stage.openSettings(page)
+    await stage.showSettingsPage(page, '外观')
+    await page.getByLabel('界面语言').selectOption('en-US')
+    await page.keyboard.press('Escape')
+    await page.getByRole('navigation', { name: 'Settings sections' }).waitFor({ state: 'detached' })
+    const recovery = page.getByRole('region', { name: 'Blueprint recovery' })
+    await recovery.waitFor({ state: 'visible' })
+    await recovery.locator('.cm-content').click()
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.insertText('[{"chapterNumber":13,"title":"Fog"}]')
+    await recovery.getByRole('button', { name: 'Save recovered blueprints' }).click()
+    const alert = recovery.getByRole('alert')
+    await alert.waitFor({ state: 'visible' })
+    const observed = { alert: await alert.innerText(), lang: await page.evaluate(() => document.documentElement.lang) }
+    await shoot('blueprint-recover-error-en')
+    assert.equal(observed.lang, 'en-US')
+    assert.doesNotMatch(observed.alert, /\p{Script=Han}/u, '英文界面的恢复稿报错不带中文')
+    assert.match(observed.alert, /^The content does not match the expected format: /u)
+    return observed
+  } },
+
+  'blueprint-tour': { model: true, setup: withKeeperInChapter3, run: async ({ app, page }) => {
+    const pause = ms => page.waitForTimeout(ms)
+    await pause(1200)
+    await blueprint.open(page)
+    await pause(1800)
+    await blueprint.planItem(page, 6).click()
+    await pause(1200)
+    await blueprint.titleInput(page).fill('第二盏灯亮起')
+    await pause(1200)
+    await page.keyboard.press('ControlOrMeta+S')
+    await stage.saveStatus(page).getByText('已保存').waitFor({ state: 'visible' })
+    await pause(1500)
+    await blueprint.pageMenu(page, '清空全部蓝图…')
+    await pause(2500)
+    await blueprint.confirmDialog(page, '清空全部蓝图？').getByRole('button', { name: '取消' }).click()
+    await pause(1000)
+    await blueprint.openGenerate(page)
+    await pause(2500)
+    await blueprint.generateDialog(page).getByRole('button', { name: '覆盖' }).click()
+    await pause(1500)
+    await blueprint.generateDialog(page).getByRole('button', { name: '取消' }).click()
+    await pause(1000)
+    await page.getByRole('button', { name: '批量创作' }).click()
+    await pause(2500)
+    await blueprint.batchDialog(page).getByRole('button', { name: '取消' }).click()
+    await pause(1000)
+    await blueprint.openWriteOptions(page)
+    await pause(2500)
+    await page.keyboard.press('Escape')
+    await injectDeadKeeper(app)
+    await blueprint.writeNext(page)
+    await blueprint.preflight(page).waitFor({ state: 'visible' })
+    await pause(3500)
+    await restoreContinuity(app)
+    await blueprint.preflight(page).getByRole('button', { name: '仅本次忽略' }).click()
+    await runSheet.waitUntilOpen(page)
+    await runSheet.waitForRunDone(page)
+    await pause(2500)
+  } },
+
+  'blueprint-timing': { model: false, setup: withManyBlueprints, run: async ({ page }) => {
+    const open = await msFromClick(page, stage.stageButton(page, '蓝图'), '.stage-bp-plan-item', `远航之${TIMING_CHAPTERS}`)
+    const target = blueprint.planItem(page, 150)
+    await target.scrollIntoViewIfNeeded()
+    await target.hover()
+    await page.waitForTimeout(300)
+    const change = await msFromClick(page, target, '.stage-bp-title', '远航之150')
+    return { openMs: open.ms, switchMs: change.ms, open, switch: change }
+  } },
+}

@@ -1,0 +1,37 @@
+<mxfile host="app.diagrams.net">
+  <diagram name="Ferry office" id="office">
+    <mxGraphModel grid="1" page="1" pageWidth="850" pageHeight="600">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="desk" value="REGISTRAR · desk" vertex="1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;fontSize=14;">
+          <mxGeometry as="geometry" x="80" y="80" width="155" height="65" />
+        </mxCell>
+        <mxCell id="shutter" value="OPAQUE SHUTTER" vertex="1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;fontSize=14;">
+          <mxGeometry as="geometry" x="255" y="50" width="65" height="165" />
+        </mxCell>
+        <mxCell id="bell" value="STATION 3 · bell, Ivo holds the rope" vertex="1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;fontSize=14;">
+          <mxGeometry as="geometry" x="355" y="78" width="205" height="62" />
+        </mxCell>
+        <mxCell id="door" value="STATION 2 · open doorway" vertex="1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;fontSize=14;">
+          <mxGeometry as="geometry" x="290" y="270" width="145" height="60" />
+        </mxCell>
+        <mxCell id="landing" value="STATION 1 · landing" vertex="1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;fontSize=14;">
+          <mxGeometry as="geometry" x="550" y="450" width="210" height="60" />
+        </mxCell>
+        <mxCell id="edge0" edge="1" parent="1" source="landing" target="door" value="1. Walk" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="edge1" edge="1" parent="1" source="door" target="bell" value="2. Turn toward the bell" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="west-wall" vertex="1" parent="1" value="SOLID WALL" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d9d9d9;">
+          <mxGeometry as="geometry" x="0" y="287" width="286" height="26" />
+        </mxCell>
+        <mxCell id="east-wall" vertex="1" parent="1" value="SOLID WALL" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#d9d9d9;">
+          <mxGeometry as="geometry" x="438" y="287" width="385" height="26" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

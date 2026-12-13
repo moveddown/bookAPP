@@ -1,0 +1,305 @@
+name: PR CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      machines:
+        description: 'Windows test machines (1 for a same-commit timing baseline)'
+        type: choice
+        required: true
+        default: '4'
+        options: ['1', '4']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect docs-only changes
+    if: ${{ github.event_name != 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+    steps:
+      - name: Check out source
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Classify changed files
+        id: detect
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
+          cat "$RUNNER_TEMP/changed-files.txt"
+          if git diff --quiet HEAD^1 HEAD -- scripts/pr-docs-only.mjs; then
+            docs_only=$(node scripts/pr-docs-only.mjs < "$RUNNER_TEMP/changed-files.txt")
+          else
+            docs_only=false
+          fi
+          echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
+
+      # 同上，PR 不能用自己改过的检查脚本判自己；只有引入脚本的那个 PR，基准上还没有它。
+      - name: Check that baselines only shrink
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          if git cat-file -e HEAD^1:scripts/check-baseline-shrink.mjs 2>/dev/null; then
+            git show HEAD^1:scripts/check-baseline-shrink.mjs > "$RUNNER_TEMP/check-baseline-shrink.mjs"
+          else
+            cp scripts/check-baseline-shrink.mjs "$RUNNER_TEMP/check-baseline-shrink.mjs"
+          fi
+          node "$RUNNER_TEMP/check-baseline-shrink.mjs" HEAD^1
+
+  desktop-tests:
+    name: Windows tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: changes
+    if: ${{ github.event_name != 'push' && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.machines == '1' && '[1]' || '[1,2,3,4]') }}
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CI: 'true'
+      TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+      # D: 为 ReFS 时原生 realpath 把硬链接解析回 store，tsc 找不到相邻依赖，故用 copy（#1009）。
+      pnpm_config_package_import_method: copy
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda
+        with:
+          version: 11.11.0
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.1
+
+      - name: Record tested commit
+        run: |
+          $testedCommit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "TESTED_COMMIT=$testedCommit" >> $env:GITHUB_ENV
+          "UNIT_REPORT=$env:RUNNER_TEMP/desktop-unit-results.json" >> $env:GITHUB_ENV
+          Write-Output "CI_TESTED_COMMIT=$testedCommit"
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Download Electron binary
+        timeout-minutes: 5
+        run: |
+          $waits = 10, 20, 40, 80
+          $maxAttempts = $waits.Count + 1
+          for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            node node_modules/electron/install.js
+            $code = $LASTEXITCODE
+            if ($code -eq 0) { exit 0 }
+            Write-Output "Electron download attempt $attempt/$maxAttempts failed with exit code $code."
+            if ($attempt -lt $maxAttempts) {
+              $wait = $waits[$attempt - 1]
+              Write-Output "Waiting $wait seconds before attempt $($attempt + 1)/$maxAttempts."
+              Start-Sleep -Seconds $wait
+            }
+          }
+          Write-Output "::error::Electron download failed after $maxAttempts attempts."
+          exit 1
+
+      - name: Run dependency build scripts
+        run: pnpm rebuild
+
+      - name: Type-check
+        if: ${{ matrix.shard == 1 }}
+        run: pnpm run typecheck
+
+      - name: Lint
+        if: ${{ matrix.shard == 1 }}
+        run: pnpm run lint
+
+      - name: Check translation coverage
+        if: ${{ matrix.shard == 1 }}
+        run: pnpm run check:i18n
+
+      - name: Resolve Windows test temp directory
+        run: |
+          node -e "const fs = require('node:fs'); const os = require('node:os'); const original = os.tmpdir(); const physical = fs.realpathSync.native(original); fs.appendFileSync(process.env.GITHUB_ENV, 'TEMP=' + physical + '\nTMP=' + physical + '\n'); console.log('tempAlias=' + (physical.toLocaleLowerCase('en-US') !== original.toLocaleLowerCase('en-US')))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run desktop unit test shard
+        id: desktop-unit-tests
+        run: |
+          "started=$([DateTime]::UtcNow.ToString('o'))" >> $env:GITHUB_OUTPUT
+          pnpm test --reporter=default --reporter=./scripts/vitest-worker-diagnostics.cjs --fileParallelism=false --shard=$env:TEST_SHARD --reporter=json --outputFile.json=$env:UNIT_REPORT
+          exit $LASTEXITCODE
+
+      - name: Read Windows application failure metadata
+        if: ${{ always() && steps.desktop-unit-tests.outputs.started != '' }}
+        env:
+          TEST_STARTED_UTC: ${{ steps.desktop-unit-tests.outputs.started }}
+        run: ./scripts/windows-test-failure-metadata.ps1 -SinceUtc $env:TEST_STARTED_UTC
+
+      - name: Record unit test coverage and counts
+        if: ${{ always() && steps.desktop-unit-tests.outputs.started != '' }}
+        run: |
+          @'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const report = JSON.parse(fs.readFileSync(process.env.UNIT_REPORT, 'utf8'));
+          for (const suite of report.testResults) {
+            const counts = {};
+            for (const test of suite.assertionResults) counts[test.status] = (counts[test.status] || 0) + 1;
+            console.log('CI_UNIT_FILE=' + JSON.stringify({
+              file: path.relative(process.cwd(), suite.name).split(path.sep).join('/'),
+              status: suite.status, tests: suite.assertionResults.length, counts,
+            }));
+          }
+          const result = {
+            testedCommit: process.env.TESTED_COMMIT, shard: process.env.TEST_SHARD,
+            files: report.testResults.length, tests: report.numTotalTests,
+            passed: report.numPassedTests, failed: report.numFailedTests,
+            pending: report.numPendingTests, todo: report.numTodoTests, success: report.success,
+          };
+          console.log('CI_UNIT_RESULT=' + JSON.stringify(result));
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+            `Commit ${result.testedCommit}, shard ${result.shard}: ${result.files} files, ${result.tests} tests, ${result.passed} passed, ${result.failed} failed, ${result.pending} pending, ${result.todo} todo.\n`);
+          '@ | node
+          exit $LASTEXITCODE
+
+      - name: Install Playwright Chromium
+        if: ${{ matrix.shard == 1 }}
+        run: pnpm exec playwright install chromium
+
+      - name: Run renderer browser tests
+        if: ${{ matrix.shard == 1 }}
+        run: pnpm run test:browser
+
+      - name: Compile renderer and Electron sources
+        if: ${{ matrix.shard == 1 }}
+        run: pnpm run build
+
+  linux-tests:
+    name: Linux tests
+    needs: changes
+    if: ${{ github.event_name != 'push' && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda
+        with:
+          version: 11.11.0
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.1
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run file layer and controller tests
+        env:
+          LINUX_REPORT: ${{ runner.temp }}/linux-results.json
+        run: |
+          node node_modules/vitest/vitest.mjs run electron/security/ electron/controllers/ electron/services/__tests__/project-prompt-normalization.test.ts --reporter=default --reporter=json --outputFile.json="$LINUX_REPORT"
+          jq -e '[.testResults[] | select(.name | endswith("/linux-safe-file-system.test.ts")) | .assertionResults[].status] | length > 0 and all(. == "passed")' "$LINUX_REPORT"
+
+  docs-tests:
+    name: Docs content tests
+    needs: changes
+    if: ${{ github.event_name != 'push' && needs.changes.outputs.docs_only == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda
+        with:
+          version: 11.11.0
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.1
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run README content tests
+        run: node node_modules/vitest/vitest.mjs run scripts/__tests__/release-version.test.ts scripts/__tests__/readme-localization.test.ts src/components/settings/__tests__/settings-branding.test.ts
+
+  desktop:
+    name: Desktop PR CI (Windows)
+    if: ${{ always() && github.event_name != 'push' }}
+    needs: [changes, desktop-tests, linux-tests, docs-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the Windows shards and Linux tests to pass unless the PR only changes docs
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          SHARD_RESULT: ${{ needs.desktop-tests.result }}
+          LINUX_RESULT: ${{ needs.linux-tests.result }}
+          DOCS_TESTS_RESULT: ${{ needs.docs-tests.result }}
+        run: |
+          echo "changes=$CHANGES_RESULT docs_only=$DOCS_ONLY shards=$SHARD_RESULT linux=$LINUX_RESULT docs_tests=$DOCS_TESTS_RESULT"
+          test "$SHARD_RESULT" = success && test "$LINUX_RESULT" = success && exit 0
+          test "$CHANGES_RESULT" = success && test "$DOCS_ONLY" = true && test "$SHARD_RESULT" = skipped && test "$LINUX_RESULT" = skipped && test "$DOCS_TESTS_RESULT" = success
+
+  master-guards:
+    name: Master guard tests
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda
+        with:
+          version: 11.11.0
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.1
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run guard tests
+        run: pnpm test:guards

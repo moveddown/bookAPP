@@ -1,0 +1,405 @@
+import type { CharacterData, CharacterStateData } from '../../../electron/repositories/character-repository'
+import {
+  parseArchitectureCharacterRoster,
+  parseModelCharacterCards,
+  type RawCharacterCard,
+} from './character-roster-parser'
+import {
+  CHARACTER_FIELD_ALIASES,
+  RELATIONSHIP_LABEL_ALIASES,
+  RELATIONSHIP_TARGET_ALIASES,
+} from './character-card-fields'
+import {
+  normalizeCharacterRole,
+  type CharacterRole,
+} from '../../shared/character-role'
+import { authorError } from '../../i18n/app-errors'
+import { authorOwned, note } from '../../shared/failure'
+import { currentInterfaceLocale } from '../../stores/locale-store'
+
+type RawCard = RawCharacterCard
+export type CharacterRelationshipEdge = { target: string; relation: string }
+
+const RELATIONSHIP_DESCRIPTOR_KEYS: ReadonlySet<string> = new Set([
+  ...RELATIONSHIP_TARGET_ALIASES,
+  ...RELATIONSHIP_LABEL_ALIASES,
+])
+
+function readField(card: RawCard, keys: readonly string[]): unknown {
+  for (const key of keys) {
+    if (card[key] !== undefined && card[key] !== null) return card[key]
+  }
+  return undefined
+}
+
+function stringifyValue(value: unknown): string {
+  if (value === undefined || value === null) return ''
+  if (typeof value === 'string') return value.trim()
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value)
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => stringifyValue(item))
+      .filter(Boolean)
+      .join('；')
+  }
+  if (typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>)
+      .map(([key, entryValue]) => `${key}: ${stringifyValue(entryValue)}`)
+      .filter((line) => !line.endsWith(': '))
+      .join('；')
+  }
+  return ''
+}
+
+function parseStructuredJson(text: string): unknown | null {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+function normalizeRole(value: unknown): CharacterRole {
+  return normalizeCharacterRole(stringifyValue(value))
+}
+
+function toNumber(value: unknown, fallback: number): number {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : fallback
+}
+
+function normalizeCurrentState(value: unknown): CharacterStateData | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const state = value as RawCard
+  return {
+    location: stringifyValue(readField(state, ['location', '当前位置', '初始位置', '位置'])),
+    powerLevel: stringifyValue(readField(state, ['powerLevel', 'power_level', '能力等级', '境界', '初始境界'])),
+    physicalState: stringifyValue(readField(state, ['physicalState', 'physical_state', '身体状态', '初始身体状态'])),
+    mentalState: stringifyValue(readField(state, ['mentalState', 'mental_state', '心理状态', '初始心理状态'])),
+    keyItems: stringifyValue(readField(state, ['keyItems', 'key_items', '关键道具', '持有道具', '初始持有道具'])),
+    recentEvents: stringifyValue(readField(state, ['recentEvents', 'recent_events', '最近事件', '背景事件', '故事开始前的背景事件'])),
+    updatedAtChapter: toNumber(readField(state, ['updatedAtChapter', 'updated_at_chapter', '更新章节', '最后更新章节']), 0),
+  }
+}
+
+function normalizeRelationshipObject(value: RawCard, names: ReadonlySet<string>): CharacterRelationshipEdge | null {
+  const target = stringifyValue(readField(value, RELATIONSHIP_TARGET_ALIASES))
+  if (!target || !names.has(target)) return null
+  const relation = stringifyValue(readField(value, RELATIONSHIP_LABEL_ALIASES)) || '相关'
+  return { target, relation }
+}
+
+function parseRelationshipJsonText(text: string, names: ReadonlySet<string>): CharacterRelationshipEdge[] | null {
+  try {
+    const parsed = JSON.parse(text)
+    return normalizeCharacterRelationshipEdges(parsed, names)
+  } catch {
+    return null
+  }
+}
+
+export function normalizeCharacterRelationshipEdges(
+  value: unknown,
+  names: ReadonlySet<string>,
+  selfName?: string,
+): CharacterRelationshipEdge[] {
+  const edges: CharacterRelationshipEdge[] = []
+  const seen = new Set<string>()
+
+  const addEdge = (edge: CharacterRelationshipEdge | null) => {
+    if (!edge || edge.target === selfName) return
+    const key = `${edge.target}\u0000${edge.relation}`
+    if (seen.has(key)) return
+    seen.add(key)
+    edges.push(edge)
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (typeof item === 'string') {
+        for (const edge of normalizeRelationshipText(item, names, selfName)) addEdge(edge)
+      } else if (item && typeof item === 'object') {
+        addEdge(normalizeRelationshipObject(item as RawCard, names))
+      }
+    }
+    return edges
+  }
+
+  if (value && typeof value === 'object') {
+    for (const [target, relation] of Object.entries(value as RawCard)) {
+      if (names.has(target)) addEdge({ target, relation: stringifyValue(relation) || '相关' })
+    }
+    return edges
+  }
+
+  if (typeof value === 'string') {
+    const fromJson = parseRelationshipJsonText(value, names)
+    if (fromJson) return fromJson
+    return normalizeRelationshipText(value, names, selfName)
+  }
+
+  return edges
+}
+
+function normalizeRelationshipText(text: string, names: ReadonlySet<string>, selfName?: string): CharacterRelationshipEdge[] {
+  const edges: CharacterRelationshipEdge[] = []
+  const seen = new Set<string>()
+  const lines = text.split(/[,;，；\n]/).map((line) => line.trim()).filter(Boolean)
+
+  for (const line of lines) {
+    const explicit = line.match(/^(.+?)[：:—-]\s*(.+)$/)
+    if (explicit) {
+      const target = explicit[1].trim()
+      const relation = explicit[2].trim()
+      if (target !== selfName && names.has(target)) {
+        const key = `${target}\u0000${relation}`
+        if (!seen.has(key)) {
+          seen.add(key)
+          edges.push({ target, relation })
+        }
+      }
+      continue
+    }
+
+    for (const target of names) {
+      if (target === selfName || !line.includes(target)) continue
+      const key = `${target}\u0000${line}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        edges.push({ target, relation: line })
+      }
+    }
+  }
+
+  return edges
+}
+
+function normalizeRelationships(value: unknown, names: Set<string>, selfName: string): string {
+  const edges = normalizeCharacterRelationshipEdges(value, names, selfName)
+  if (edges.length > 0) return JSON.stringify(edges)
+  return stringifyValue(value)
+}
+
+export function normalizeCharacterCardsForPersistence(rawCards: RawCard[]): CharacterData[] {
+  const rawWithNames = rawCards
+    .map((card) => ({
+      card,
+      name: stringifyValue(readField(card, CHARACTER_FIELD_ALIASES.name)),
+    }))
+    .filter((item) => item.name)
+
+  const names = new Set(rawWithNames.map((item) => item.name))
+
+  return rawWithNames.map(({ card, name }) => ({
+    name,
+    role: normalizeRole(readField(card, CHARACTER_FIELD_ALIASES.role)),
+    gender: stringifyValue(readField(card, CHARACTER_FIELD_ALIASES.gender)),
+    age: stringifyValue(readField(card, CHARACTER_FIELD_ALIASES.age)),
+    appearance: stringifyValue(readField(card, CHARACTER_FIELD_ALIASES.appearance)),
+    personality: stringifyValue(readField(card, CHARACTER_FIELD_ALIASES.personality)),
+    background: stringifyValue(readField(card, CHARACTER_FIELD_ALIASES.background)),
+    abilities: stringifyValue(readField(card, CHARACTER_FIELD_ALIASES.abilities)),
+    motivation: stringifyValue(readField(card, CHARACTER_FIELD_ALIASES.motivation)),
+    relationships: normalizeRelationships(readField(card, CHARACTER_FIELD_ALIASES.relationships), names, name),
+    arc: stringifyValue(readField(card, CHARACTER_FIELD_ALIASES.arc)),
+    notes: stringifyValue(readField(card, CHARACTER_FIELD_ALIASES.notes)),
+    currentState: normalizeCurrentState(readField(card, CHARACTER_FIELD_ALIASES.currentState)),
+  }))
+}
+
+function hasMeaningfulValue(value: unknown): boolean {
+  if (value === undefined || value === null) return false
+  if (typeof value === 'string') return value.trim().length > 0
+  if (Array.isArray(value)) return value.length > 0
+  if (typeof value === 'object') return Object.keys(value).length > 0
+  return true
+}
+
+function readMeaningfulField(card: RawCard, keys: readonly string[]): unknown {
+  for (const key of keys) {
+    if (hasMeaningfulValue(card[key])) return card[key]
+  }
+  return undefined
+}
+
+function canonicalizeRawCard(card: RawCard): RawCard {
+  const canonical: RawCard = {}
+  for (const [field, keys] of Object.entries(CHARACTER_FIELD_ALIASES)) {
+    const value = readMeaningfulField(card, keys)
+    if (value !== undefined) canonical[field] = value
+  }
+  return canonical
+}
+
+function characterName(card: RawCard): string {
+  return stringifyValue(readMeaningfulField(card, CHARACTER_FIELD_ALIASES.name))
+}
+
+function characterKey(name: string): string {
+  return name.trim().toLocaleLowerCase('en-US')
+}
+
+function mergeRawCharacterCards(source: RawCard, model: RawCard): RawCard {
+  const merged = { ...canonicalizeRawCard(source) }
+  const modelCard = canonicalizeRawCard(model)
+
+  for (const field of Object.keys(CHARACTER_FIELD_ALIASES)) {
+    if (field === 'name') continue
+    if (field === 'role' && hasMeaningfulValue(merged.role)) continue
+    if (hasMeaningfulValue(modelCard[field])) merged[field] = modelCard[field]
+  }
+
+  merged.name = characterName(source) || characterName(model)
+  return merged
+}
+
+function deduplicateRawCards(cards: readonly RawCard[]): RawCard[] {
+  const cardsByName = new Map<string, RawCard>()
+  for (const card of cards) {
+    const normalized = canonicalizeRawCard(card)
+    const name = characterName(normalized)
+    if (!name) continue
+    const key = characterKey(name)
+    const existing = cardsByName.get(key)
+    cardsByName.set(key, existing ? mergeRawCharacterCards(existing, normalized) : normalized)
+  }
+  return [...cardsByName.values()]
+}
+
+function mergeModelAndSourceCards(
+  modelCards: readonly RawCard[],
+  sourceCards: readonly RawCard[],
+  includeModelOnly = true,
+): RawCard[] {
+  const modelByName = new Map(
+    deduplicateRawCards(modelCards).map(card => [characterKey(characterName(card)), card]),
+  )
+  const merged: RawCard[] = []
+  const sourceKeys = new Set<string>()
+
+  for (const source of deduplicateRawCards(sourceCards)) {
+    const key = characterKey(characterName(source))
+    sourceKeys.add(key)
+    const model = modelByName.get(key)
+    merged.push(model ? mergeRawCharacterCards(source, model) : source)
+  }
+
+  if (includeModelOnly) {
+    for (const model of deduplicateRawCards(modelCards)) {
+      if (!sourceKeys.has(characterKey(characterName(model)))) merged.push(model)
+    }
+  }
+  return deduplicateRawCards(merged)
+}
+
+function assertModelCardsMatchSource(modelCards: readonly RawCard[], sourceCards: readonly RawCard[]): void {
+  const sourceKeys = new Set(deduplicateRawCards(sourceCards).map(card => characterKey(characterName(card))))
+  for (const model of deduplicateRawCards(modelCards)) {
+    const name = characterName(model)
+    if (name && !sourceKeys.has(characterKey(name))) {
+      throw authorError(currentInterfaceLocale(), { note: note(`模型角色「{name}」不在角色名单完整清单中，未写入角色列表`, `The model character "{name}" is not in the complete cast list. No characters were written.`, `モデルが生成した「{name}」は登場人物一覧にいないため、一覧を更新しませんでした。`, { name: authorOwned(name) }) })
+    }
+  }
+}
+
+function explicitRelationshipTargets(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(item => explicitRelationshipTargets(item))
+  if (typeof value === 'string') {
+    const parsed = parseStructuredJson(value)
+    return parsed === null ? [] : explicitRelationshipTargets(parsed)
+  }
+  if (!value || typeof value !== 'object') return []
+
+  const relationship = value as RawCard
+  const target = stringifyValue(readMeaningfulField(relationship, RELATIONSHIP_TARGET_ALIASES))
+  if (target) return [target]
+
+  return Object.keys(relationship).filter(key => !RELATIONSHIP_DESCRIPTOR_KEYS.has(key))
+}
+
+function structuredRelationshipTargets(value: unknown): string[] | null {
+  if (Array.isArray(value)) {
+    const targets = value.flatMap(item => structuredRelationshipTargets(item) ?? [])
+    return targets.length > 0 ? targets : null
+  }
+  if (!value || typeof value !== 'object') return null
+
+  const relationship = value as RawCard
+  const target = stringifyValue(readMeaningfulField(relationship, RELATIONSHIP_TARGET_ALIASES))
+  if (target) return [target]
+
+  const targets = Object.keys(relationship).filter(key => !RELATIONSHIP_DESCRIPTOR_KEYS.has(key))
+  return targets.length > 0 ? targets : null
+}
+
+function assertCompleteCharacterCards(
+  cards: readonly CharacterData[],
+  sourceCards: readonly RawCard[],
+  mergedRawCards: readonly RawCard[],
+): void {
+  const names = new Set(cards.map(card => characterKey(card.name)))
+  if (names.size !== cards.length) {
+    throw authorError(currentInterfaceLocale(), { note: note('角色卡包含重复角色名，未写入角色列表', 'The character cards repeat a name. No characters were written.', 'キャラクターカードに同じ名前が複数あるため、登場人物一覧を更新しませんでした。') })
+  }
+
+  for (const source of sourceCards) {
+    const sourceName = characterName(source)
+    if (!sourceName || !names.has(characterKey(sourceName))) {
+      throw authorError(currentInterfaceLocale(), { note: sourceName
+        ? note('角色名单中的「{name}」未被补齐，未写入角色列表', 'The cast entry "{name}" was not completed. No characters were written.', '「{name}」の情報を補完できなかったため、登場人物一覧を更新しませんでした。', { name: authorOwned(sourceName) })
+        : note('角色名单中的「未命名角色」未被补齐，未写入角色列表', 'The cast entry "unnamed character" was not completed. No characters were written.', '名前のない人物の情報を補完できなかったため、登場人物一覧を更新しませんでした。') })
+    }
+    const sourceRole = readMeaningfulField(source, CHARACTER_FIELD_ALIASES.role)
+    if (sourceRole === undefined) continue
+    const persisted = cards.find(card => characterKey(card.name) === characterKey(sourceName))
+    if (!persisted || persisted.role !== normalizeRole(sourceRole)) {
+      throw authorError(currentInterfaceLocale(), { note: note(`角色名单中的「{sourceName}」角色定位未被保留，未写入角色列表`, `The role of the cast entry "{sourceName}" was not kept. No characters were written.`, `「{sourceName}」の元の役割が保持されていないため、登場人物一覧を更新しませんでした。`, { sourceName: authorOwned(sourceName) }) })
+    }
+  }
+
+  for (const card of mergedRawCards) {
+    const relationships = readMeaningfulField(card, CHARACTER_FIELD_ALIASES.relationships)
+    for (const target of explicitRelationshipTargets(relationships)) {
+      if (!names.has(characterKey(target))) {
+        throw authorError(currentInterfaceLocale(), { note: note(`角色关系目标「{target}」不在完整角色清单中，未写入角色列表`, `The relationship target "{target}" is not in the complete cast list. No characters were written.`, `関係の相手「{target}」が登場人物一覧にいないため、一覧を更新しませんでした。`, { target: authorOwned(target) }) })
+      }
+    }
+  }
+
+  for (const card of cards) {
+    const parsed = parseStructuredJson(card.relationships)
+    const targets = parsed === null ? null : structuredRelationshipTargets(parsed)
+    if (!targets) continue
+    if (targets.some(target => !names.has(characterKey(target)))) {
+      throw authorError(currentInterfaceLocale(), { note: note(`角色「{name}」包含无效关系目标，未写入角色列表`, `The character "{name}" has an invalid relationship target. No characters were written.`, `「{name}」の人物関係に無効な相手が含まれているため、登場人物一覧を更新しませんでした。`, { name: authorOwned(card.name) }) })
+    }
+  }
+}
+
+export function extractCompleteCharacterCards(modelText: string, sourceText: string): CharacterData[] {
+  const modelCards = parseModelCharacterCards(modelText)
+  const sourceRoster = parseArchitectureCharacterRoster(sourceText)
+  if (!sourceRoster.complete) {
+    throw authorError(currentInterfaceLocale(), { note: note('无法从角色名单中安全识别完整角色清单，未写入角色列表', 'The complete cast list could not be identified safely. No characters were written.', 'すべての登場人物を特定できなかったため、登場人物一覧を更新しませんでした。') })
+  }
+  const sourceCards = sourceRoster.cards
+
+  assertModelCardsMatchSource(modelCards, sourceCards)
+  const mergedRawCards = mergeModelAndSourceCards(modelCards, sourceCards, false)
+  const cards = normalizeCharacterCardsForPersistence(mergedRawCards)
+  if (cards.length === 0) {
+    throw authorError(currentInterfaceLocale(), { note: note('未能从 AI 输出或角色名单中提取到有效角色卡，未写入角色列表', 'No valid character cards could be extracted from the AI output or the cast list. No characters were written.', 'AI の出力からも登場人物一覧からも有効なキャラクターカードを抽出できず、一覧を更新しませんでした。') })
+  }
+  assertCompleteCharacterCards(cards, sourceCards, mergedRawCards)
+  return cards
+}
+
+export function parseCharacterCardsFromModelOrSource(modelText: string, sourceText: string): CharacterData[] {
+  const modelCards = parseModelCharacterCards(modelText)
+  const sourceCards = parseArchitectureCharacterRoster(sourceText).cards
+  return normalizeCharacterCardsForPersistence(mergeModelAndSourceCards(modelCards, sourceCards))
+}
+
+export function parseCharacterProposalCards(modelText: string): RawCharacterCard[] {
+  return parseModelCharacterCards(modelText).map(card => structuredClone(card))
+}

@@ -1,0 +1,426 @@
+/* ================= 设定页 ================= */
+/* 设定级内容排在核心大纲之上，不收进标签按钮。 */
+.stage-setup {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--surface);
+}
+
+.stage-setup--empty {
+  align-items: center;
+  justify-content: center;
+}
+
+.stage-setup-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.stage-setup-inner {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 56px var(--s-10) var(--s-12);
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.stage-setup-kicker {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+}
+
+.stage-setup-numeral {
+  font: italic 400 44px/0.8 var(--font-num);
+  color: var(--ink);
+}
+
+.stage-setup-title {
+  margin: var(--s-4) 0 10px;
+  font: 600 36px/1.25 var(--font-display);
+  letter-spacing: .02em;
+  color: var(--ink);
+}
+
+.stage-setup-lede {
+  margin: 0;
+  font-size: var(--fs-14);
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+/* ---------- 核心大纲 ---------- */
+.stage-setup-outline {
+  padding: var(--s-5) var(--s-6) var(--s-4);
+  border-radius: var(--radius-panel);
+  background: var(--paper);
+  box-shadow: var(--stage-card-drop);
+  transition: box-shadow var(--dur-fast) var(--ease);
+}
+
+.stage-setup-outline:focus-within {
+  box-shadow: 0 0 0 1px var(--accent-line), 0 0 0 4px var(--accent-soft), var(--stage-card-drop);
+}
+
+.stage-setup-outline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.stage-setup-label {
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.stage-setup-label[data-missing] {
+  color: var(--danger);
+}
+
+.stage-setup-required-mark {
+  font-weight: 400;
+}
+
+.stage-setup-outline-input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 120px;
+  margin-top: var(--s-2);
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  field-sizing: content;
+  background: transparent;
+  color: var(--ink);
+  font: 400 var(--fs-20)/1.9 var(--font-prose);
+}
+
+.stage-setup-outline-input::placeholder,
+.stage-setup-row-input::placeholder,
+.stage-shell .stage-setup .pi-input::placeholder {
+  color: var(--ink-4);
+}
+
+.stage-setup-outline-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  margin-top: var(--s-2);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--rule);
+  font-size: var(--fs-12);
+  color: var(--ink-3);
+}
+
+.stage-shell .stage-setup-ai {
+  color: var(--accent);
+}
+
+.stage-shell .stage-setup-ai:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ---------- 基本设定 ---------- */
+.stage-setup-basics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: var(--s-5) var(--s-4);
+}
+
+.stage-setup-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.stage-setup-field:has(.stage-setup-label[data-missing]) .stage-select {
+  border-color: var(--danger-line);
+}
+
+.stage-setup-length {
+  height: 40px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-lg);
+  background: var(--paper);
+  color: var(--ink-3);
+  font-size: var(--fs-13);
+  white-space: nowrap;
+}
+
+.stage-setup-field:has(.stage-setup-label[data-missing]) .stage-setup-length {
+  border-color: var(--danger-line);
+}
+
+.stage-setup-length:focus-within {
+  box-shadow: var(--focus-ring);
+}
+
+.stage-setup-length > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stage-setup-num-input {
+  flex: none;
+  field-sizing: content;
+  min-width: 3ch;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: 500 var(--fs-14)/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  -moz-appearance: textfield;
+}
+
+.stage-setup-num-input::-webkit-inner-spin-button,
+.stage-setup-num-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.stage-setup-num-input:hover {
+  background: var(--sunken);
+}
+
+.stage-setup-num-input:focus-visible {
+  outline: none;
+  background: var(--accent-soft);
+}
+
+.stage-setup-field-note {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--ink-3);
+}
+
+/* ---------- 设定细则 ---------- */
+.stage-setup-sheet {
+  container-type: inline-size;
+  padding: var(--s-4) var(--s-6) var(--s-2);
+  border-radius: var(--radius-panel);
+  background: var(--paper);
+  box-shadow: var(--stage-card-drop);
+}
+
+.stage-setup-sheet-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding-bottom: var(--s-3);
+}
+
+.stage-setup-sheet-title {
+  margin: 0;
+  font: 600 var(--fs-16)/1.4 var(--font-display);
+  color: var(--ink);
+}
+
+.stage-setup-sheet-count {
+  font-size: var(--fs-12);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-setup-row {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr) auto;
+  column-gap: var(--s-4);
+  align-items: start;
+  padding: 10px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.stage-setup-row-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--s-2);
+  padding-top: 6px;
+}
+
+.stage-setup-row-name {
+  font-size: var(--fs-13);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+/* 状态用图标加文字两条通道，不只靠颜色。 */
+.stage-setup-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--fs-12);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.stage-setup-mark[data-ai] {
+  color: var(--ink-2);
+}
+
+.stage-setup-row-input {
+  display: block;
+  box-sizing: border-box;
+  width: calc(100% + 2 * var(--s-2));
+  margin: 0 calc(-1 * var(--s-2));
+  padding: 2px var(--s-2);
+  border: 0;
+  border-radius: var(--radius);
+  outline: none;
+  resize: none;
+  field-sizing: content;
+  background: transparent;
+  color: var(--ink);
+  font: 400 var(--fs-16)/1.85 var(--font-prose);
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.stage-setup-row-input:hover {
+  background: var(--wash);
+}
+
+.stage-setup-row-input:focus-visible {
+  background: transparent;
+  box-shadow: var(--focus-ring);
+}
+
+.stage-setup-row-desc {
+  display: none;
+  margin: var(--s-1) 0 0;
+  font-size: var(--fs-12);
+  color: var(--ink-3);
+}
+
+.stage-setup-row[data-empty] .stage-setup-row-desc,
+.stage-setup-row-main:focus-within > .stage-setup-row-desc {
+  display: block;
+}
+
+.stage-setup-row-act {
+  min-width: 76px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.stage-shell .stage-setup-row .stage-setup-ai {
+  color: var(--ink-3);
+}
+
+.stage-shell .stage-setup-row .stage-setup-ai:hover:not(:disabled),
+.stage-shell .stage-setup-row[data-empty] .stage-setup-ai:not(:disabled) {
+  color: var(--accent);
+}
+
+/* 1024 宽、缩放 150% 时三列放不下。 */
+@container (width < 480px) {
+  .stage-setup-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .stage-setup-row-main {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+/* ---------- 底部操作栏 ---------- */
+/* 放不下时整项换行，提示文字至少留 10em，不被按钮挤成一字一行 */
+.stage-setup-foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: var(--s-3) var(--s-6);
+  border-top: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--surface) 92%, var(--paper));
+}
+
+.stage-setup-spark {
+  color: var(--accent);
+}
+
+.stage-setup-hint {
+  flex: 1 1 10em;
+  margin-left: auto;
+  font-size: var(--fs-12);
+  color: var(--ink-3);
+  text-align: right;
+}
+
+.stage-setup-hint[data-ready] {
+  color: var(--ok);
+}
+
+.stage-setup-foot kbd {
+  margin-left: var(--s-1);
+}
+
+.stage-setup-expand-list {
+  margin: 0;
+  padding-left: 1.2em;
+  color: var(--ink);
+}
+
+.pi-num-ui {
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-setup-hint[data-tone='danger'],
+.stage-setup-error {
+  color: var(--danger);
+}
+
+.stage-setup-error {
+  margin: var(--s-2) 0 0;
+  font-size: var(--fs-12);
+}
+
+/* 矮窗口（1280×720）：首屏要放下基本设定。 */
+@media (max-height: 760px) {
+  .stage-setup-inner {
+    padding-top: var(--s-6);
+    gap: var(--s-4);
+  }
+
+  .stage-setup-title {
+    margin: 10px 0 6px;
+  }
+
+  .stage-setup .pi-notice-body {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--s-2);
+  }
+
+  .stage-setup-outline {
+    padding-top: var(--s-4);
+  }
+
+  .stage-setup-outline-input {
+    min-height: 68px;
+  }
+}

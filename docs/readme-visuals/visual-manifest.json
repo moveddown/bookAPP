@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "profile": "product-proof-split-v1",
+  "composition_source": "docs/readme-visuals/product-proof-split-v1.html",
+  "data_source": "docs/readme-visuals/hero-data.js",
+  "heroes": {
+    "zh": {
+      "readme": "README.md",
+      "output": "docs/assets/readme/pagekin-hero-zh.webp",
+      "ui_locale": "zh-CN",
+      "screenshots": [
+        {
+          "path": "docs/assets/readme/hero/zh/01-library.webp",
+          "role": "primary",
+          "capture_provenance": "playwright-capture",
+          "complete_window": true,
+          "ui_locale": "zh-CN"
+        },
+        {
+          "path": "docs/assets/readme/hero/zh/02-chapter.webp",
+          "role": "supporting",
+          "capture_provenance": "playwright-capture",
+          "complete_window": true,
+          "ui_locale": "zh-CN"
+        },
+        {
+          "path": "docs/assets/readme/hero/zh/03-timeline.webp",
+          "role": "supporting",
+          "capture_provenance": "playwright-capture",
+          "complete_window": true,
+          "ui_locale": "zh-CN"
+        },
+        {
+          "path": "docs/assets/readme/hero/zh/04-check.webp",
+          "role": "supporting",
+          "capture_provenance": "playwright-capture",
+          "complete_window": true,
+          "ui_locale": "zh-CN"
+        },
+        {
+          "path": "docs/assets/readme/hero/zh/05-annotate.webp",
+          "role": "supporting",
+          "capture_provenance": "playwright-capture",
+          "complete_window": true,
+          "ui_locale": "zh-CN"
+        },
+        {
+          "path": "docs/assets/readme/hero/zh/06-run.webp",
+          "role": "supporting",
+          "capture_provenance": "playwright-capture",
+          "complete_window": true,
+          "ui_locale": "zh-CN"
+        }
+      ]
+    },
+    "en": {
+      "readme": "README_en.md",
+      "output": "docs/assets/readme/pagekin-hero-en.webp",
+      "ui_locale": "en",
+      "screenshots": [
+        {
+          "path": "docs/assets/readme/hero/en/01-library.webp",
+          "role": "primary",
+          "capture_provenance": "playwright-capture",
+          "complete_window": true,
+          "ui_locale": "en"
+        },
+        {
+          "path": "docs/assets/readme/hero/en/02-chapter.webp",
+          "role": "supporting",
+          "capture_provenance": "playwright-capture",
+          "complete_window": true,
+          "ui_locale": "en"
+        },
+        {
+          "path": "docs/assets/readme/hero/en/03-timeline.webp",
+          "role": "supporting",
+          "capture_provenance": "playwright-capture",
+          "complete_window": true,
+          "ui_locale": "en"
+        },
+        {
+          "path": "docs/assets/readme/hero/en/04-check.webp",
+          "role": "supporting",
+          "capture_provenance": "playwright-capture",
+          "complete_window": true,
+          "ui_locale": "en"
+        },
+        {
+          "path": "docs/assets/readme/hero/en/05-annotate.webp",
+          "role": "supporting",
+          "capture_provenance": "playwright-capture",
+          "complete_window": true,
+          "ui_locale": "en"
+        },
+        {
+          "path": "docs/assets/readme/hero/en/06-run.webp",
+          "role": "supporting",
+          "capture_provenance": "playwright-capture",
+          "complete_window": true,
+          "ui_locale": "en"
+        }
+      ]
+    }
+  }
+}

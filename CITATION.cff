@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you reference Pagekin in a paper, review or teaching material, you can use this software citation."
+type: software
+title: "Pagekin (书童)"
+authors:
+  - name: "Pagekin contributors"
+repository-code: "https://github.com/EthanYoQ/Pagekin"
+url: "https://www.orz.md/en/ai-novel-writer/"
+abstract: "Open-source desktop software for planning, drafting and reviewing long-form fiction with a locally configured or cloud language model."
+keywords:
+  - creative writing
+  - long-form fiction
+  - writing software

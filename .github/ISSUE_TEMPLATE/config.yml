@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用问题 / General question
+    url: https://github.com/EthanYoQ/Pagekin/discussions/categories/q-a
+    about: 不确定是否为 Bug 或只需要使用帮助时，请在 Discussions 提问。
+  - name: 导入后只有一章 / My manuscript opens as one chapter
+    url: https://github.com/EthanYoQ/Pagekin/discussions/997
+    about: Compare two TXT import previews before reporting a chapter detection issue.
+  - name: 安装或更新 / Install or update Pagekin
+    url: https://github.com/EthanYoQ/Pagekin/releases/latest
+    about: Choose the Windows x64, Apple Silicon or Intel Mac installer from the current release.

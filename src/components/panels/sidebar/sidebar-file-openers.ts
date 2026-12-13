@@ -1,0 +1,150 @@
+import { isResourceUri } from '../../../shared/project-paths'
+import type {
+  DatabaseChannels,
+  ProjectData,
+  ProjectSessionContext,
+} from '../../../shared/ipc-channels'
+import type { DraftStatus } from '../../../shared/draft-status'
+import { ipc } from '../../../services/ipc-client'
+import { useEditorStore } from '../../../stores/editor-store'
+import { useProjectStore } from '../../../stores/project-store'
+import { currentInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
+import { displayedErrorMessage, failureText, resultFailure } from '../../../i18n/app-errors'
+import { toast } from '../../ui/Toast'
+import {
+  captureProjectSession,
+  isProjectSessionCurrent,
+} from '../../project-session-gate'
+import {
+  createProjectArchTabId,
+  shouldSyncProjectArchTab,
+} from '../../editor/arch-file-refresh-policy'
+
+type SessionProject = Pick<ProjectData, 'id' | 'path' | 'sessionLease'>
+
+export async function confirmCurrentProjectSession(
+  project: SessionProject | null | undefined,
+  requestConfirmation: () => Promise<boolean>,
+): Promise<ProjectSessionContext | null> {
+  const projectSession = captureProjectSession(project)
+  if (!projectSession) return null
+
+  const confirmed = await requestConfirmation()
+  return confirmed && isProjectSessionCurrent(projectSession)
+    ? projectSession
+    : null
+}
+
+const caughtReason = (error: unknown) => displayedErrorMessage(currentInterfaceLocale(), error)
+
+function reportFileReadFailure(reason: string): void {
+  const { text } = useLocaleStore.getState()
+  toast.error(text(`无法读取文件：${reason}`, `Could not read file: ${reason}`, `ファイルを読み込めませんでした（${reason}）。`))
+}
+
+export async function openArchFile(filePath: string, name: string): Promise<void> {
+  if (filePath.includes('://') && !isResourceUri(filePath)) throw new Error('INVALID_RESOURCE_URI')
+  const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
+  if (!projectSession) return
+  const projectKey = projectSession.projectPath
+  const tabId = createProjectArchTabId(projectKey, filePath)
+  let content = ''
+  if (filePath.startsWith('ai-novel://core/')) {
+    const { readCoreContent } = await import('../../../services/resource-protocol')
+    try {
+      content = await readCoreContent(filePath, projectSession)
+    } catch (error) {
+      if (isProjectSessionCurrent(projectSession)) reportFileReadFailure(caughtReason(error))
+      return
+    }
+  } else {
+    const result = await ipc.invokeWithProjectSession(
+      projectSession,
+      'fs:read-file',
+      filePath,
+      projectKey,
+    )
+    if (!result.success) {
+      if (isProjectSessionCurrent(projectSession)) reportFileReadFailure(failureText(currentInterfaceLocale(), resultFailure(result)))
+      return
+    }
+    content = result.content
+  }
+  if (!isProjectSessionCurrent(projectSession)) return
+  const store = useEditorStore.getState()
+  const existingTab = store.tabs.find(tab => tab.id === tabId)
+  if (existingTab) {
+    store.setActiveTab(tabId)
+    if (shouldSyncProjectArchTab(existingTab, projectKey)) {
+      store.syncTabContent(tabId, content)
+      store.markTabSaved(tabId, content)
+    }
+  } else {
+    store.openFile({
+      id: tabId,
+      name,
+      type: 'arch-file',
+      filePath,
+      content,
+      savedContent: content,
+      projectKey,
+    })
+  }
+}
+
+export async function openChapterFile(filePath: string, name: string): Promise<void> {
+  if (filePath.includes('://') && !isResourceUri(filePath)) throw new Error('INVALID_RESOURCE_URI')
+  const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
+  if (!projectSession) return
+  const projectKey = projectSession.projectPath
+  let content = ''
+  let draftMeta: DatabaseChannels['db:draft-get-meta']['return'] = null
+  try {
+    if (filePath.startsWith('ai-novel://')) {
+      const { readResourceContent } = await import('../../../services/resource-protocol')
+      content = await readResourceContent(filePath, projectSession)
+      if (!isProjectSessionCurrent(projectSession)) return
+      const draftIdMatch = filePath.match(/^ai-novel:\/\/(?:draft|manuscript)\/(\d+)$/)
+      if (draftIdMatch) {
+        draftMeta = await ipc.invokeWithProjectSession(
+          projectSession,
+          'db:draft-get-meta',
+          Number(draftIdMatch[1]),
+          projectKey,
+        )
+      }
+    } else {
+      const result = await ipc.invokeWithProjectSession(
+        projectSession,
+        'fs:read-file',
+        filePath,
+        projectKey,
+      )
+      if (!result.success) {
+        if (isProjectSessionCurrent(projectSession)) reportFileReadFailure(failureText(currentInterfaceLocale(), resultFailure(result)))
+        return
+      }
+      content = result.content
+    }
+  } catch (error) {
+    if (isProjectSessionCurrent(projectSession)) reportFileReadFailure(caughtReason(error))
+    return
+  }
+  if (!isProjectSessionCurrent(projectSession)) return
+  useEditorStore.getState().openFile({
+    id: filePath,
+    name,
+    type: 'chapter',
+    filePath,
+    content,
+    savedContent: content,
+    ...(draftMeta
+      ? {
+          draftId: draftMeta.id,
+          chapterNumber: draftMeta.chapterNumber,
+          draftStatus: draftMeta.status as DraftStatus,
+        }
+      : {}),
+    projectKey,
+  })
+}

@@ -1,0 +1,209 @@
+{
+  "src/components/characters/CharacterCardImportButton.tsx": {
+    "appErrorMessage": 2
+  },
+  "src/components/characters/use-pending-character-proposals.ts": {
+    "appErrorMessage": 1
+  },
+  "src/components/characters/use-pending-relation-candidates.ts": {
+    "appErrorMessage": 1
+  },
+  "src/components/characters/use-pending-state-candidates.ts": {
+    "appErrorMessage": 1
+  },
+  "src/components/dialogs/ClearProjectDataDialog.tsx": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/dialogs/ImportNovelDialog.tsx": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/dialogs/use-architecture-confirm-form.ts": {
+    "displayedErrorMessage": 2
+  },
+  "src/components/dialogs/use-batch-chapter-form.ts": {
+    "displayedErrorMessage": 3
+  },
+  "src/components/dialogs/use-directory-config-form.ts": {
+    "displayedErrorMessage": 8
+  },
+  "src/components/editor/ArchFileViewer.tsx": {
+    "appErrorMessage": 5
+  },
+  "src/components/editor/CodeMirrorEditor.tsx": {
+    "displayedErrorMessage": 2
+  },
+  "src/components/editor/LegacyRosterRecoveryPanel.tsx": {
+    "appErrorMessage": 2
+  },
+  "src/components/editor/review-checklist.ts": {
+    "authorOwned": 1,
+    "displayedErrorMessage": 1
+  },
+  "src/components/editor/use-architecture-overview.ts": {
+    "displayedErrorMessage": 3
+  },
+  "src/components/editor/use-chapter-blueprints.ts": {
+    "displayedErrorMessage": 5
+  },
+  "src/components/editor/use-character-profile.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/editor/use-novel-config-form.ts": {
+    "displayedErrorMessage": 2
+  },
+  "src/components/layout/use-window-close-guard.ts": {
+    "displayedErrorMessage": 3
+  },
+  "src/components/panels/ai-output-failure-presentation.ts": {
+    "knownAppErrorMessage": 1
+  },
+  "src/components/panels/sidebar/sidebar-file-openers.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/run/run-failure.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/run/use-run-recovery.ts": {
+    "displayedErrorMessage": 6
+  },
+  "src/components/settings/SkillSettings.tsx": {
+    "displayedErrorMessage": 6
+  },
+  "src/components/settings/model-provider-resource.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/settings/use-config-switch.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/settings/use-model-section.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/settings/use-proxy-settings.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/stage/blueprint/use-blueprint-ai-check.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/stage/blueprint/use-blueprint-recovery.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/stage/chapter/ChapterActions.tsx": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/stage/chapter/ProseDocument.tsx": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/stage/chapter/chapter-tab-routing.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/stage/chapter/use-later-blueprint-check.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/stage/history/StageHistory.tsx": {
+    "displayedErrorMessage": 2
+  },
+  "src/components/stage/knowledge/use-knowledge-base.ts": {
+    "appErrorMessage": 9
+  },
+  "src/components/stage/plot/use-plot-threads.ts": {
+    "knownAppErrorMessage": 1
+  },
+  "src/components/stage/run/ImportSuggestions.tsx": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/stage/use-stage-work.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/components/stage/write/WriteChapterPopover.tsx": {
+    "displayedErrorMessage": 1
+  },
+  "src/i18n/app-errors.ts": {
+    "authorOwned": 1,
+    "displayedErrorMessage": 2,
+    "knownAppErrorMessage": 4
+  },
+  "src/services/agent/writing-skill-bindings.ts": {
+    "authorOwned": 3
+  },
+  "src/services/generation/prompt-budget-failure.ts": {
+    "knownAppErrorMessage": 1
+  },
+  "src/services/ipc-result.ts": {
+    "authorOwned": 3
+  },
+  "src/services/knowledge-service.ts": {
+    "authorOwned": 1
+  },
+  "src/services/project-clear-service.ts": {
+    "authorOwned": 1
+  },
+  "src/services/prompt-catalog.ts": {
+    "authorOwned": 1
+  },
+  "src/services/workflow-guards.ts": {
+    "authorOwned": 3
+  },
+  "src/services/workflows/chapter-workflow.ts": {
+    "authorOwned": 1
+  },
+  "src/services/workflows/character-card-normalizer.ts": {
+    "authorOwned": 5
+  },
+  "src/services/workflows/commands/architecture.command.ts": {
+    "authorOwned": 2
+  },
+  "src/services/workflows/commands/base-command.ts": {
+    "authorOwned": 1,
+    "displayedErrorMessage": 1
+  },
+  "src/services/workflows/commands/finalize-chapter.command.ts": {
+    "authorOwned": 2
+  },
+  "src/services/workflows/commands/generate-draft.command.ts": {
+    "authorOwned": 3,
+    "displayedErrorMessage": 1
+  },
+  "src/services/workflows/creative-workflow-launcher.ts": {
+    "authorOwned": 1,
+    "displayedErrorMessage": 2
+  },
+  "src/services/workflows/planning-material-workflow.ts": {
+    "authorOwned": 1
+  },
+  "src/services/workflows/workflow-utils.ts": {
+    "authorOwned": 2,
+    "displayedErrorMessage": 2
+  },
+  "src/shared/failure.ts": {
+    "authorOwned": 1
+  },
+  "src/stores/character-store.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/stores/editor-store.ts": {
+    "authorOwned": 1
+  },
+  "src/stores/locale-store.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/stores/navigation/stage-navigation.ts": {
+    "displayedErrorMessage": 1
+  },
+  "src/stores/project-store.ts": {
+    "appErrorMessage": 1,
+    "displayedErrorMessage": 1
+  },
+  "src/stores/workflow-store.ts": {
+    "authorOwned": 1,
+    "displayedErrorMessage": 12
+  },
+  "electron/controllers/app-data-controller.ts": {
+    "authorOwned": 3
+  },
+  "electron/controllers/import-run-failure.ts": {
+    "knownAppErrorMessage": 1
+  },
+  "electron/controllers/llm-controller.ts": {
+    "authorOwned": 3
+  }
+}

@@ -1,0 +1,134 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>把章节目标拆成可写的场景蓝图 | Pagekin</title><meta name="description" content="“完成交班”可以是目标，但还不足以写一场戏。把人物遇到的阻碍、主动做的决定和留给下一场的变化补齐，每一行生成一张可带走的蓝图卡。"><link rel="canonical" href="https://www.orz.md/ai-novel-writer/workbench/scene-blueprint/"><link rel="alternate" hreflang="en" href="https://www.orz.md/en/ai-novel-writer/workbench/scene-blueprint/"><link rel="alternate" hreflang="zh-CN" href="https://www.orz.md/ai-novel-writer/workbench/scene-blueprint/"><style>*{box-sizing:border-box}body{margin:0;background:#fbf9f3;color:#282a28;font:17px/1.65 system-ui,sans-serif}main,nav{max-width:800px;margin:auto;padding:16px 24px}nav{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #c9c5ba}a{color:#174d50;text-underline-offset:3px}h1,h2{font-family:Georgia,serif;line-height:1.2}h1{font-size:clamp(2rem,5vw,3.2rem);margin:1em 0 .35em}h2{font-size:1.45rem}section{margin:2rem 0}label{display:block;font-weight:650;margin:.9rem 0 .25rem}textarea,pre{display:block;width:100%;padding:14px;background:white;border:1px solid #b7b7ac;border-radius:6px;color:inherit;font:15px/1.55 ui-monospace,monospace}textarea{resize:vertical}pre{white-space:pre-wrap;overflow-wrap:anywhere}button,.action{font:inherit;border:1px solid #285d58;border-radius:4px;padding:8px 14px;cursor:pointer}button{background:#285d58;color:white}.action{display:inline-block;background:white;color:#174d50}.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0}button:disabled{opacity:.6}figure{margin:14px 0}img{display:block;max-width:100%;height:auto}small{color:#555}li{margin:10px 0}:focus-visible{outline:3px solid #ba5016;outline-offset:2px}</style></head><body><nav><a href="https://www.orz.md/ai-novel-writer/workbench/">书童作者练习室</a><a href="https://www.orz.md/en/ai-novel-writer/workbench/scene-blueprint/">English</a></nav><main><h1>把章节目标拆成可写的场景蓝图</h1><p>“完成交班”可以是目标，但还不足以写一场戏。把人物遇到的阻碍、主动做的决定和留给下一场的变化补齐，每一行生成一张可带走的蓝图卡。</p><section><h2>试做练习</h2><p>每行一场，用 | 分开目标、阻碍、决定、结果。</p><form data-key="scene-blueprint" data-language="zh-CN"><label for="first">工作副本</label><textarea id="first" rows="6">完成录音交班 | 日期少了一天 | 程予翻出旧纸套 | 小周有了核对原件
+确定是哪天录音 | 登记簿缺一行 | 小周询问夜班员 | 两人需要找到当晚签名</textarea><div class="controls"><button type="submit">运行练习</button><small>输入内容只在当前浏览器页中处理。</small></div></form><h2>结果</h2><pre aria-live="polite" id="result"></pre><button id="download" disabled>下载 TXT 结果</button></section><section><h2>怎样理解示例结果</h2><p>第一场的结果应当能支撑第二场的调查。若两张卡只有时间相邻，却没有因果关系，先补决定或后果。这里是基于《夜班簿》另写的蓝图练习。</p><p><a href="https://www.orz.md/ai-novel-writer/chapter-blueprint/">首章蓝图实录与原始输出</a></p></section><p><a href="https://www.orz.md/ai-novel-writer/workbench/scene-blueprint/">打开官网版本</a></p><p><a href="https://www.orz.md/ai-novel-writer/">书童 Pagekin 桌面版</a></p></main><script>/* These are local editorial exercises. They do not call a model or upload text. */
+const lines = value => value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+const rows = value => lines(value).map(line => line.split("|").map(cell => cell.trim()));
+const chapterPattern = /^(?:chapter\s+\d+\b|第[零〇一二三四五六七八九十百千两\d]+[章节回])/i;
+function numberedSections(text, en) {
+  let count = 0;
+  return text.split(/\r?\n/).map(line => {
+    if (!/^##\s+\S/.test(line)) return line;
+    const title = line.replace(/^##\s+/, "");
+    count++;
+    return en ? "Chapter " + count + ": " + title : "第" + count + "章 " + title;
+  }).join("\n");
+}
+function table(text, size, en) {
+  const result = rows(text);
+  if (!result.length || result.some(row => row.length !== size || row.some(cell => !cell))) {
+    throw Error(en ? "Complete every column on each line. Separate columns with |." : "请填完每行的各栏，用 | 分隔。");
+  }
+  return result;
+}
+function runExercise(id, text, second, en) {
+  const say = (english, chinese) => en ? english : chinese;
+  if (!text.trim()) throw Error(say("Enter a sample first.", "请先输入样稿。"));
+  switch (id) {
+    case "heading-audit": {
+      const found = text.split(/\r?\n/).flatMap((v,i) => chapterPattern.test(v.trim()) ? [String(i+1) + " · " + v.trim()] : []);
+      return found.length ? say("Numbered heading lines", "已识别的编号标题行") + " ("+found.length+")\n"+found.join("\n") : say("No explicit numbered heading found. Compare with the one-chapter desktop preview below.", "未找到显式编号章标题。请与下方桌面版单章预览对照。");
+    }
+    case "number-headings":
+      if (!/^##\s+\S/m.test(text)) throw Error(say("Prefix each chapter title with ## and a space.", "在章标题前加上 ## 和空格。"));
+      return numberedSections(text,en);
+    case "scene-blueprint": {
+      const r=table(text,4,en);
+      return r.map(([goal, obstacle, decision, consequence],i)=>[
+        say("Scene ","场景 ")+(i+1),say("Goal — ","目标 — ")+goal,say("Obstacle — ","阻碍 — ")+obstacle,
+        say("Decision — ","决定 — ")+decision,say("What changes — ","结果变化 — ")+consequence
+      ].join("\n")).join("\n\n");
+    }
+    case "custody-ledger": {
+      const holders=new Map();
+      return table(text,4,en).map(([scene,item,from,to])=>{
+        const last=holders.get(item);
+        if(last!==undefined && last!==from) return scene+" · "+item+" — "+say("Check the handoff. Last recorded holder: ","核对交接。上一次有依据的持有人：")+last+say("; claimed giver: ","；此处声称由以下人物交出：")+from;
+        holders.set(item,to);return scene+" · "+item+" — "+from+" → "+to;
+      }).join("\n");
+    }
+    case "character-knowledge": {
+      const known=new Map();
+      return table(text,4,en).map(([scene,person,op,fact])=>{
+        const k=person+"\n"+fact;
+        if(op==="learn"||op==="得知"){known.set(k,scene);return scene+" · "+person+" — "+say("learns ","得知 ")+fact;}
+        if(op!=="use"&&op!=="使用")throw Error(say("Use learn or use in column three.","第三栏只能填“得知”或“使用”。"));
+        return scene+" · "+person+" — "+(known.has(k)?say("knowledge established in ","已在此处交代：")+known.get(k):say("Missing source for ","缺少得知途径：")+fact);
+      }).join("\n");
+    }
+    case "timeline-order": {
+      let prior;
+      return table(text,3,en).map(([time,anchor,action])=>{
+        if(!/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(time))throw Error(say("Use YYYY-MM-DD HH:MM for each fictional time.","故事时间请统一写为 YYYY-MM-DD HH:MM。"));
+        const ms=Date.parse(time.replace(" ","T")+":00Z");
+        if(!Number.isFinite(ms)||new Date(ms).toISOString().slice(0,16)!==time.replace(" ","T"))throw Error(say("Check the calendar date and time.","请核对日期与时刻。"));
+        const backwards=prior!==undefined&&ms<prior;prior=ms;
+        return time+" · "+anchor+" · "+action+(backwards?say(" — earlier than the preceding scene; mark a flashback or correct the order."," — 早于上一场；请标出倒叙或核对顺序。"):"");
+      }).join("\n");
+    }
+    case "thread-payoffs": {
+      const threads=new Map(),warnings=[];
+      for(const [scene,verb,thread] of table(text,3,en)){
+        if(verb==="plant"||verb==="埋设"){if(threads.has(thread))warnings.push(scene+" · "+say("Repeated setup: ","重复埋设：")+thread);else threads.set(thread,scene);}
+        else if(verb==="resolve"||verb==="回收"){if(!threads.delete(thread))warnings.push(scene+" · "+say("Payoff without a recorded setup: ","本表未记录此前铺垫：")+thread);}
+        else throw Error(say("Use plant or resolve in column two.","第二栏请填“埋设”或“回收”。"));
+      }
+      return warnings.concat([...threads].map(([t,s])=>s+" · "+say("Still open: ","仍待回收：")+t)).join("\n")||say("All recorded setups have a payoff.","表中所有铺垫都已对应回收。");
+    }
+    case "revision-comparison": {
+      if(!second.trim())throw Error(say("Enter the revised passage too.","请同时输入修改稿。"));
+      const paras=v=>v.trim().split(/\r?\n\s*\r?\n/).map(x=>x.trim());
+      const before=paras(text),after=paras(second);
+      if(before.length*after.length>250000)throw Error(say("Compare one scene at a time.","请一次对照一个场景。"));
+      const dp=Array.from({length:before.length+1},()=>new Uint32Array(after.length+1));
+      for(let i=before.length-1;i>=0;i--)for(let j=after.length-1;j>=0;j--)dp[i][j]=before[i]===after[j]?1+dp[i+1][j+1]:Math.max(dp[i+1][j],dp[i][j+1]);
+      const changes=[];let i=0,j=0;
+      while(i<before.length||j<after.length){
+        if(i<before.length&&j<after.length&&before[i]===after[j]){i++;j++;}
+        else if(i<before.length&&(j===after.length||dp[i+1][j]>=dp[i][j+1]))changes.push("− "+before[i++]);
+        else changes.push("+ "+after[j++]);
+      }
+      return changes.join("\n\n")||say("Paragraphs match.","段落一致。");
+    }
+    case "revision-brief": {
+      const groups=new Map();
+      for(const [decision,issue,evidence] of table(text,3,en)){
+        if(!["apply","defer","verify","采用","暂缓","待核实"].includes(decision))throw Error(say("Use apply, defer or verify in column one.","第一栏请填采用、暂缓或待核实。"));
+        if(!groups.has(decision))groups.set(decision,[]);
+        groups.get(decision).push("• "+issue+" — "+evidence);
+      }
+      return [...groups].map(([decision,items])=>decision+"\n"+items.join("\n")).join("\n\n");
+    }
+    case "export-order": {
+      const expected=lines(text),actual=lines(second);
+      if(!actual.length)throw Error(say("Paste the exported table of contents.","请粘贴导出的目录。"));
+      const messages=[];
+      for(const [i,title] of expected.entries()){
+        const hits=actual.flatMap((x,j)=>x===title?[j+1]:[]);
+        if(!hits.length)messages.push(say("Missing: ","缺章：")+title);
+        else if(hits.length>1)messages.push(say("Repeated: ","重复：")+title+" · "+hits.join(", "));
+        else if(hits[0]!==i+1)messages.push(title+" · "+say("expected slot ","预期位置 ")+(i+1)+say(", found in ", "，实际位置 ")+hits[0]);
+      }
+      actual.filter(x=>!expected.includes(x)).forEach(x=>messages.push(say("Extra entry: ","额外条目：")+x));
+      return messages.join("\n")||say("Titles and order match. Also compare the paragraphs in a reader.","标题和顺序一致。请继续在阅读器中核对正文。");
+    }
+    default:throw Error("Unknown exercise");
+  }
+}
+
+const form=document.querySelector('form'), result=document.querySelector('#result'), download=document.querySelector('#download');
+const {key,language}=form.dataset, english=language==='en';
+let output='';
+function calculate(){
+  try{
+    output=runExercise(key,document.querySelector('#first').value,document.querySelector('#second')?.value||'',english);
+    result.textContent=output; download.disabled=false;
+  }catch(error){result.textContent=error.message;output='';download.disabled=true;}
+}
+form.addEventListener('submit',event=>{event.preventDefault();calculate();});
+form.addEventListener('input',()=>{output='';download.disabled=true;result.textContent=english?'Run again to update the result.':'重新运行以更新结果。';});
+download.addEventListener('click',()=>{
+  if(!output)return;
+  const url=URL.createObjectURL(new Blob([output+'\n'],{type:'text/plain;charset=utf-8'}));
+  const link=document.createElement('a');link.href=url;link.download='pagekin-'+key+'.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+calculate();
+</script></body></html>

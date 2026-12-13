@@ -1,0 +1,104 @@
+.star-strip {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+  padding: 10px 10px 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.star-strip-star {
+  color: var(--warn);
+  fill: currentColor;
+}
+
+.star-strip-text {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.star-strip-error {
+  grid-column: 2 / -1;
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--danger);
+}
+
+.star-strip--compact {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0 var(--s-2);
+  margin-bottom: var(--s-1);
+  padding: var(--s-1) 6px var(--s-1) 10px;
+}
+
+.star-strip--compact :is(.star-strip-text, .star-strip-error) {
+  grid-column: 2;
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+
+.star-strip--compact .star-strip-close {
+  grid-area: 1 / 3;
+  align-self: start;
+}
+
+.star-strip--compact .star-strip-go {
+  grid-column: 2 / -1;
+  justify-self: start;
+  margin-left: -13px;
+}
+
+.survey-prompt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--s-1) var(--s-2);
+  margin-bottom: var(--s-2);
+  padding: 0 6px 0 10px;
+  color: var(--ink-2);
+}
+
+.survey-prompt-text {
+  margin: 0;
+  padding-top: 3px;
+  font-size: var(--fs-12);
+  line-height: 1.6;
+}
+
+.survey-prompt-link {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.survey-prompt-link:hover {
+  color: var(--accent-hover);
+}
+
+.survey-prompt-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--danger);
+}
+
+.stage-set-rows > .star-strip {
+  margin: var(--s-2) 0 var(--s-4);
+}
+
+@keyframes star-strip-spin { to { transform: rotate(360deg); } }
+
+.star-strip:not(.star-strip--compact) .star-strip-star {
+  animation: star-strip-spin 6s linear infinite;
+}

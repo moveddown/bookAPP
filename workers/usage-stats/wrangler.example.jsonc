@@ -1,0 +1,23 @@
+{
+  "name": "usage-stats",
+  "main": "dist/worker.js",
+  "compatibility_date": "2026-12-12",
+  "no_bundle": true,
+  "find_additional_modules": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false,
+    "traces": { "enabled": false },
+    "issues": { "enabled": false }
+  },
+  "routes": [{ "pattern": "stats.example.com", "custom_domain": true }],
+  "triggers": { "crons": ["0 0 * * *"] },
+  "vars": { "COLLECTION_STOPPED": "false" },
+  "ratelimits": [
+    { "name": "RATE_LIMITER", "namespace_id": "<rate-limit-id>", "simple": { "limit": 300, "period": 60 } }
+  ],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "usage-stats", "database_id": "<database-id>" }
+  ]
+}

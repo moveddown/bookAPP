@@ -1,0 +1,448 @@
+import { describe, expect, it } from 'vitest'
+import type { ModelProfile } from '../../../src/shared/ipc-channels'
+import type { GenerationTask } from '../../../src/services/generation/generation-harness'
+import type { GenerationBudgetReceipt } from '../../repositories/generation-run-repository'
+import { createModelExecutionLeaseReceipt } from '../model-execution-lease'
+import { batchRootBudget, buildMainGenerationPlan, characterRosterBudget, MAIN_GENERATION_POLICY, newMainGenerationPolicy } from '../main-generation-plan'
+import { CREATIVE_STRATEGIES } from '../../../src/shared/reasoning-types'
+import type { BeginGenerationRequest } from '../../../src/shared/generation-owner-contract'
+import { settleProviderUsage } from '../generation-run-service'
+
+const task: GenerationTask = { purpose: 'chapter:draft', output: 'visible-text', messages: [{ role: 'user', content: '雨夜，铜钥匙落在门前。' }] }
+function model(overrides: Partial<ModelProfile> = {}): ModelProfile {
+  return { id: '合成模型', name: '合成预算模型', provider: 'openai', protocol: 'openai', modelName: 'gpt-4.1', apiKey: '', baseUrl: 'https://api.openai.com/v1', temperature: 0.7, maxTokens: 8192, purposes: ['generation'], ...overrides }
+}
+function ledger(): GenerationBudgetReceipt {
+  return { root: { projectId: '项目', epoch: '会话', rootActionId: '根', operation: '正文', uiActionNonce: '点击', frozenInputHash: 'a'.repeat(64), status: 'active' }, policy: { ...MAIN_GENERATION_POLICY.budget }, attempts: [], activeElapsedMs: 0, blockedCode: null }
+}
+function plan(profile = model(), input = task, budget = ledger()) {
+  const receipt = createModelExecutionLeaseReceipt(profile, { leaseId: '合成租约', createdAt: 1, expiresAt: 1000 })
+  return buildMainGenerationPlan(profile, receipt, input, budget)
+}
+const gemini = () => model({ provider: 'gemini', protocol: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com', modelName: 'gemini-3.5-flash-lite', reasoningOverride: 'medium' })
+const silicon = () => model({ baseUrl: 'https://api.siliconflow.cn/v1', modelName: 'deepseek-ai/DeepSeek-V4-Flash', capabilities: { contextWindowTokens: 65536, maxOutputTokens: 8192, reasoning: false, structuredOutput: false, usage: false } })
+
+describe('new physical root liability', () => {
+  const selection: BeginGenerationRequest = { operation: 'chapter-draft', uiActionNonce: 'new', modelId: '合成模型',
+    selectedDraftIds: [], selectedFinalizedDraftIds: [], promptKeys: ['first_chapter_draft'], skillStages: [], output: 'visible-text' }
+  const unknown = () => model({ baseUrl: 'https://compatible.example/v1', modelName: 'custom-model', maxTokens: 65536 })
+  const numeric = (contextWindowTokens?: number) => ({ ...unknown(), reasoningOverride: 'high' as const,
+    ...(contextWindowTokens ? { capabilities: { contextWindowTokens, maxOutputTokens: 65536, reasoning: true, structuredOutput: true, usage: false } } : {}),
+    reasoningMapping: { adapter: 'openai-thinking-budget' as const, supportedEfforts: ['off', 'low', 'medium', 'high'] as const,
+      providerValues: { off: 0, low: 8192, medium: 300000, high: contextWindowTokens ? 3_000_000 : 1_500_000 } } })
+  const profiles = [model(), model({ modelName: 'o3', maxTokens: 65536 }),
+    model({ provider: 'deepseek', baseUrl: 'https://api.deepseek.com', modelName: 'deepseek-v4-flash', maxTokens: 65536 }),
+    gemini(), silicon(), unknown(), numeric(), numeric(4_000_000)]
+  it.each(profiles)('covers every stage and strategy reservation for $modelName at $baseUrl', profile => {
+    const policy = newMainGenerationPolicy(selection, profile)
+    const receipt = createModelExecutionLeaseReceipt(profile, { leaseId: 'matrix', createdAt: 1, expiresAt: 1000 })
+    for (const stage of ['drafting', 'planning', 'review', 'general'] as const) for (const strategy of CREATIVE_STRATEGIES) {
+      for (const budgetDemand of [undefined, { kind: 'draft-units', writingLanguage: 'zh-CN', requestedUnits: 1000, segmentable: false } as const]) {
+        const result = buildMainGenerationPlan(profile, receipt, { ...task, reasoningStage: stage, budgetDemand,
+          messages: [{ role: 'user', content: 'x'.repeat(43699) }] }, { ...ledger(), policy: policy.budget }, strategy)
+        expect(result.requestedOutputTokens).toBeGreaterThan(0)
+        expect(result.reservedTokens).toBe(result.inputUpperBoundTokens + result.requestedOutputTokens + result.reasoningUpperBoundTokens + 512)
+      }
+    }
+  })
+  it('sends the author output limit for an unknown endpoint whatever the input size', () => {
+    const profile = unknown(), policy = newMainGenerationPolicy(selection, profile)
+    expect(policy.budget.maxTokenLiability).toBe(32 * 2_097_152)
+    const receipt = createModelExecutionLeaseReceipt(profile, { leaseId: 'unknown', createdAt: 1, expiresAt: 1000 })
+    for (const bytes of [1, 43_699, 2_000_000, 2_200_000]) {
+      const input = { ...task, messages: [{ role: 'user' as const, content: 'x'.repeat(bytes) }] }
+      const next = buildMainGenerationPlan(profile, receipt, input, { ...ledger(), policy: policy.budget })
+      expect(next.requestedOutputTokens).toBe(65536)
+      expect(next.usagePolicy).toMatchObject({ reasoning: 'unknown', canBoundTotalLiability: false })
+      expect(next.reservedTokens).toBe(next.inputUpperBoundTokens + 65536 + 512)
+    }
+  })
+  it('records every total-bounded Silicon reservation and never stops on token liability', () => {
+    const profile = silicon(), receipt = createModelExecutionLeaseReceipt(profile, { leaseId: 'total', createdAt: 1, expiresAt: 1000 })
+    const policy = newMainGenerationPolicy(selection, profile), budget = { ...ledger(), policy: policy.budget }
+    expect(policy.budget.maxTokenLiability).toBe(32 * 1_048_576)
+    for (let index = 0; index < 40; index++) {
+      const next = buildMainGenerationPlan(profile, receipt, task, budget)
+      expect(next.reservedTokens).toBe(1_048_576)
+      budget.attempts.push({ attemptId: String(index), reservationId: String(index), rootActionId: '根', status: 'unknown', reservedTokens: next.reservedTokens, requestedOutputTokens: next.requestedOutputTokens })
+    }
+  })
+  it('keeps the author output limit for a 43,699-byte input whatever the author context setting', () => {
+    const profile = model({ baseUrl: 'https://compatible.example/v1', modelName: 'custom', maxTokens: 65536,
+      capabilities: { contextWindowTokens: 262144, maxOutputTokens: 65536, reasoning: false, structuredOutput: true, usage: false } })
+    const receipt = createModelExecutionLeaseReceipt(profile, { leaseId: 'capacity', createdAt: 1, expiresAt: 1000 })
+    const input: GenerationTask = { ...task, messages: [{ role: 'user', content: 'x'.repeat(43699) }],
+      budgetDemand: { kind: 'structured-items', requestedItems: 1, writingLanguage: 'zh-CN' } }
+    for (const contextWindowTokens of [262144, 131072]) {
+      const profiled = { ...profile, capabilities: { ...profile.capabilities!, contextWindowTokens } }
+      const policy = newMainGenerationPolicy(selection, profiled)
+      expect(buildMainGenerationPlan(profiled, receipt, input, { ...ledger(), policy: policy.budget }).requestedOutputTokens).toBe(65536)
+    }
+  })
+})
+
+it.each([task, { ...task, budgetDemand: { kind: 'draft-units', writingLanguage: 'zh-CN', requestedUnits: 1000, segmentable: false } } as GenerationTask])(
+  'plans unregistered compatible models as estimates without inventing capability: %j', input => {
+    const result = plan(model({ provider: 'custom', baseUrl: 'http://localhost:8000/v1', modelName: 'hand-entered' }), input)
+    expect(result.usagePolicy).toMatchObject({ canBoundTotalLiability: false, reasoning: 'unknown' })
+    expect(result.requestedOutputTokens).toBe(8192)
+    expect(result.reservedTokens).toBe(result.inputUpperBoundTokens + result.requestedOutputTokens + 512)
+    expect(result.options.reasoning).toBeUndefined()
+    if (input.budgetDemand) expect(result.budgetDecision?.reasons).toContainEqual({ code: 'model-capability-unknown', selected: true })
+    const qwen = plan(model({ provider: 'siliconflow', baseUrl: 'https://api.siliconflow.cn/v1', modelName: 'Qwen/Qwen3.8-27B' }), input)
+    expect(qwen.options.reasoning).toBeUndefined()
+    expect(qwen.usagePolicy).toMatchObject({ canBoundTotalLiability: false, reasoning: 'unknown' })
+    expect(qwen.requestedOutputTokens).toBeGreaterThan(0)
+  })
+
+describe('fixed Qwen native admission', () => {
+  const qwen = () => model({ provider: 'siliconflow', baseUrl: 'https://api.siliconflow.cn/v1',
+    modelName: 'Qwen/Qwen3.8-27B', maxTokens: 16384, reasoningOverride: 'medium' })
+  const inputs: GenerationTask[] = [task, { ...task, budgetDemand: {
+    kind: 'draft-units', writingLanguage: 'zh-CN', requestedUnits: 1000, segmentable: false,
+  } }]
+
+  it.each(inputs)('reserves separate Qwen budgets without claiming a hard bound: %j', input => {
+    const budget = ledger()
+    const result = plan(qwen(), input, budget)
+    expect(result.reasoningUpperBoundTokens).toBe(16384)
+    expect(result.reservedTokens).toBe(result.inputUpperBoundTokens + result.requestedOutputTokens + 16384 + 512)
+    expect(result.usagePolicy).toMatchObject({ canBoundTotalLiability: false, reasoning: 'unknown' })
+    expect(result.requestedOutputTokens).toBe(16384)
+    expect(settleProviderUsage({ promptTokens: 100, completionTokens: 20000, reasoningTokens: 18000,
+      totalTokens: 20100, accounting: 'included-in-completion', totalIncludesReasoning: true, trusted: true }, result.usagePolicy))
+      .toMatchObject({ trusted: true, actualTokens: 20100, reasoningTokens: 18000 })
+    expect(settleProviderUsage(null, result.usagePolicy).trusted).toBe(false)
+    expect(plan({ ...qwen(), maxTokens: 32768 }, input).requestedOutputTokens).toBe(16384)
+    expect(result.options.reasoning).toEqual({ adapter: 'openai-thinking-budget', thinkingBudget: 16384 })
+    expect(plan({ ...qwen(), provider: 'custom' }, input)).toEqual(result)
+    if (input.budgetDemand) expect(result.budgetDecision?.reasons).toContainEqual({ code: 'liability-bound-unknown', selected: true })
+    budget.policy.maxTokenLiability = result.reservedTokens * 2
+    budget.attempts = [1, 2].map(index => ({ attemptId: `q-${index}`, reservationId: `r-${index}`,
+      rootActionId: '根', status: 'unknown', reservedTokens: result.reservedTokens, requestedOutputTokens: result.requestedOutputTokens, actualTokens: 100 }))
+    expect(plan(qwen(), input, budget).reservedTokens).toBe(result.reservedTokens)
+    const off = plan({ ...qwen(), reasoningOverride: 'off' }, input)
+    expect(off.reasoningUpperBoundTokens).toBe(0)
+    expect(off.reservedTokens).toBe(off.inputUpperBoundTokens + off.requestedOutputTokens + 512)
+    const manual = plan({ ...qwen(), reasoningMapping: { adapter: 'openai-thinking-budget', supportedEfforts: ['medium'], providerValues: { medium: 4096 } } }, input)
+    expect(manual.reasoningUpperBoundTokens).toBe(4096)
+    expect(manual.reservedTokens).toBe(manual.inputUpperBoundTokens + manual.requestedOutputTokens + 4096 + 512)
+    expect(plan(qwen(), { ...input, messages: [{ role: 'user', content: 'x'.repeat(262144) }] }).requestedOutputTokens).toBe(16384)
+  })
+
+  it.each([
+    { baseUrl: 'https://api.siliconflow.com/v1' }, { baseUrl: 'http://api.siliconflow.cn/v1' },
+    { baseUrl: 'https://api.siliconflow.cn/v2' }, { baseUrl: 'https://api.siliconflow.cn/v1?proxy=1' },
+    { baseUrl: 'https://api.siliconflow.cn.evil.test/v1' }, { modelName: 'Qwen/Qwen3.8-27B-other' },
+    { protocol: 'gemini' },
+    { reasoningOverride: 'auto' }, { reasoningOverride: 'high' }, { reasoningOverride: 'low' },
+  ] as Partial<ModelProfile>[])('does not invent Qwen mappings for unmatched settings %j', overrides => {
+    for (const input of inputs) {
+      const result = plan({ ...qwen(), ...overrides }, input)
+      expect(result.options.reasoning).toBeUndefined()
+      expect(result.usagePolicy.canBoundTotalLiability).toBe(false)
+    }
+  })
+})
+
+describe('main generation physical liability planning without provider calls', () => {
+  it.each(['high', 'max'] as const)('keeps SiliconFlow output and liability unchanged for explicit %s', reasoningOverride => {
+    for (const input of [task, { ...task, budgetDemand: { kind: 'draft-units', writingLanguage: 'zh-CN', requestedUnits: 1000, segmentable: false } } as GenerationTask]) {
+      const before = plan(silicon(), input)
+      const after = plan({ ...silicon(), reasoningOverride }, input)
+      expect(after.options.reasoning).toEqual({ adapter: 'siliconflow-v4-thinking', reasoningEffort: reasoningOverride })
+      expect({ ...after, options: { ...after.options, reasoning: undefined } }).toEqual({ ...before, options: { ...before.options, reasoning: undefined } })
+      expect(after.reservedTokens).toBe(1_048_576)
+    }
+  })
+  it('keeps the temporary S05 policy finite and explicit', () => {
+    expect(MAIN_GENERATION_POLICY.budget).toEqual({ maxPhysicalRequests: 32, maxTokenLiability: 2097152, maxOutputPerRequest: 32768, maxActiveElapsedMs: 3600000 })
+  })
+  it.each([14, 40, 70])('sizes a whole architecture action for a %i-person cast whose every batch is cut down to single cards', people => {
+    const selection: BeginGenerationRequest = { operation: 'generate-core-seed', uiActionNonce: 'cast', modelId: '合成模型',
+      selectedDraftIds: [], selectedFinalizedDraftIds: [], promptKeys: ['premise'], skillStages: ['planning'], output: 'visible-text',
+      authorInputs: [{ id: 'architecture:author-config', text: '{"totalChapters":200}' }, { id: 'architecture:planning-intent', text: JSON.stringify({
+        version: 'architecture-action-v1', priorSteps: ['premise', 'characters', 'worldbuilding'], synopsisRange: { from: 1, to: 10 } }) }] }
+    const policy = newMainGenerationPolicy(selection, silicon())
+    const batches = Array.from({ length: Math.ceil(people / 3) }, (_, index) => Math.min(3, people - index * 3))
+    const castRequests = 1 + 2 + batches.reduce((sum, size) => sum + 2 * size - 1, 0) + 1
+    const requests = Math.max(policy.budget.maxPhysicalRequests, 1 + 2 + 2 * 10 + castRequests)
+    expect(characterRosterBudget(policy, policy, people)).toEqual({ maxPhysicalRequests: requests, maxOutputPerRequest: policy.budget.maxOutputPerRequest,
+      maxTokenLiability: policy.budget.maxTokenLiability / policy.budget.maxPhysicalRequests * requests, maxActiveElapsedMs: requests * 112_500 })
+  })
+  it('scales batch roots by chapter count without shrinking below the single-root policy', () => {
+    expect(batchRootBudget(1)).toEqual(MAIN_GENERATION_POLICY.budget)
+    expect(batchRootBudget(4)).toEqual(MAIN_GENERATION_POLICY.budget)
+    expect(batchRootBudget(5)).toEqual({ maxPhysicalRequests: 40, maxTokenLiability: 2_621_440, maxOutputPerRequest: 32768, maxActiveElapsedMs: 4_500_000 })
+    expect(batchRootBudget(10).maxPhysicalRequests).toBe(80)
+    for (const invalid of [0, -1, 1.5, Number.NaN]) expect(() => batchRootBudget(invalid)).toThrow('GENERATION_BATCH_INTENT_INVALID')
+  })
+  it('uses OpenAI combined completion cap without counting reasoning twice', () => {
+    const result = plan(model({ modelName: 'o3', reasoningOverride: 'high' }))
+    expect(result.options.outputTokenParameter).toBe('max_completion_tokens')
+    expect(result.reasoningUpperBoundTokens).toBe(0)
+    expect(result.reservedTokens).toBe(result.inputUpperBoundTokens + result.requestedOutputTokens + 512)
+    expect(result.usagePolicy.reasoning).toBe('included-in-completion')
+  })
+  it('keeps DeepSeek max_tokens with its included reasoning cap', () => {
+    const result = plan(model({ provider: 'deepseek', baseUrl: 'https://api.deepseek.com', modelName: 'deepseek-v4-flash' }))
+    expect(result.options.outputTokenParameter).toBeUndefined()
+    expect(result.options.maxTokens).toBe(result.requestedOutputTokens)
+    expect(result.reasoningUpperBoundTokens).toBe(0)
+  })
+  it('counts the thinking budget of a saved Gemini 2.5 Flash-Lite profile exactly once in the reservation', () => {
+    const budget = ledger(); budget.policy.maxTokenLiability = 10000
+    const result = plan({ ...gemini(), modelName: 'gemini-2.5-flash-lite' }, task, budget)
+    expect(result.options.reasoning).toEqual({ adapter: 'gemini-thinking-budget', thinkingBudget: 8192 })
+    expect(result.reasoningUpperBoundTokens).toBe(8192)
+    expect(result.requestedOutputTokens).toBe(8192)
+    expect(result.reservedTokens).toBe(result.inputUpperBoundTokens + 8192 + 8192 + 512)
+    expect(result.usagePolicy.reasoning).toBe('separately-billed')
+  })
+  it('sends a Gemini 3 thinking level without claiming a numeric thinking bound', () => {
+    const budget = ledger(); budget.policy.maxTokenLiability = 10000
+    const result = plan(gemini(), task, budget)
+    expect(result.options.reasoning).toEqual({ adapter: 'gemini-thinking-level', thinkingLevel: 'medium' })
+    expect(result.reasoningUpperBoundTokens).toBe(0)
+    expect(result.usagePolicy).toMatchObject({ reasoning: 'unknown', canBoundTotalLiability: false })
+  })
+  it('distinguishes known Gemini zero from an unknown thinking estimate', () => {
+    expect(plan({ ...gemini(), reasoningOverride: 'off' }).reasoningUpperBoundTokens).toBe(0)
+    expect(plan({ ...gemini(), modelName: 'gemini-unknown' }).usagePolicy)
+      .toMatchObject({ canBoundTotalLiability: false, reasoning: 'unknown' })
+  })
+  it('reserves the full Silicon V4 1M despite smaller user context and feature claims', () => {
+    const result = plan(silicon())
+    expect(result.reservedTokens).toBe(1048576)
+    expect(result.reasoningUpperBoundTokens).toBe(1048576 - result.inputUpperBoundTokens - result.requestedOutputTokens - 512)
+    expect(result.reasoningUpperBoundTokens).toBeGreaterThan(65536)
+  })
+  it.each(['maxTokens', 'maxOutputTokens', 'thinking', 'thinking_budget', 'plan', 'reservedTokens', 'responseFormat'])('rejects renderer physical control %s', key => {
+    expect(() => plan(model(), { ...task, [key]: 1 } as GenerationTask)).toThrow('GENERATION_SEMANTIC_TASK_INVALID')
+  })
+  it.each(['https://proxy.example/v1', 'http://api.openai.com/v1', 'https://api.openai.com.evil.example/v1', 'https://api.openai.com:444/v1', 'https://user@api.openai.com/v1'])('does not trust endpoint claims: %s', baseUrl => {
+    expect(plan(model({ baseUrl })).usagePolicy.canBoundTotalLiability).toBe(false)
+  })
+  it('does not trust an arbitrary Silicon model or protocol claim', () => {
+    expect(plan({ ...silicon(), modelName: 'unknown-model' }).usagePolicy.canBoundTotalLiability).toBe(false)
+    expect(plan(model({ protocol: 'gemini' })).usagePolicy.canBoundTotalLiability).toBe(false)
+  })
+})
+
+
+it.each([
+  'https://api.openai.com/v1',
+  'https://api.deepseek.com',
+])('official protocol bound does not upgrade unknown model evidence: %s', baseUrl => {
+  const profile = model({ baseUrl, modelName: 'unknown-future-model' })
+  const receipt = createModelExecutionLeaseReceipt(profile, { leaseId: '合成租约', createdAt: 1, expiresAt: 1000 })
+  expect(receipt.capabilityEvidence.source.featureFlags).toBe('unknown')
+  expect(receipt.capabilityEvidence.reasoning).toBeNull()
+  expect(receipt.capabilityEvidence.usage).toBeNull()
+  expect(buildMainGenerationPlan(profile, receipt, task, ledger()).usagePolicy.canBoundTotalLiability).toBe(false)
+})
+
+it('caps output at the main per-request policy even when the profile permits more', () => {
+  expect(plan(model({ modelName: 'o3', maxTokens: 100000 })).requestedOutputTokens).toBe(32768)
+})
+
+it.each(['gpt-4.1', 'gpt-4.1-2025-04-14', 'o3', 'gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo'])(
+  'admits every shipped OpenAI catalog model: %s', modelName => {
+    const result = plan(model({ modelName, maxTokens: 2048 }))
+    expect(result.requestedOutputTokens).toBeGreaterThan(0)
+    expect(result.usagePolicy.canBoundTotalLiability).toBe(true)
+  })
+
+it('treats the official OpenAI endpoint over the Responses protocol like the chat protocol', () => {
+  const responses = plan(model({ protocol: 'openai-responses', maxTokens: 2048 }))
+  expect(responses.usagePolicy).toEqual(plan(model({ maxTokens: 2048 })).usagePolicy)
+  expect(responses.usagePolicy).toMatchObject({ canBoundTotalLiability: true, reasoning: 'included-in-completion' })
+  expect(plan(model({ protocol: 'openai-responses', baseUrl: 'https://relay.example/v1' })).usagePolicy.canBoundTotalLiability).toBe(false)
+})
+
+describe('no-demand tasks merge verified capability, user limits and input occupancy (SPEC-002)', () => {
+  const plot = (content = '合成情节数据'): GenerationTask => ({ purpose: 'plot-tree-snapshot', output: 'structured-data',
+    reasoningStage: 'planning', messages: [{ role: 'user', content }] })
+  const userCaps = (contextWindowTokens: number, maxOutputTokens: number) =>
+    ({ contextWindowTokens, maxOutputTokens, reasoning: false, structuredOutput: true, usage: true })
+  const deepseek = (overrides: Partial<ModelProfile> = {}) => model({ provider: 'deepseek', baseUrl: 'https://api.deepseek.com',
+    modelName: 'deepseek-v4-flash', reasoningOverride: 'off', ...overrides })
+
+  it('never requests more than the verified model output limit when the user limit is larger', () => {
+    const result = plan(model({ modelName: 'gpt-4-turbo', maxTokens: 32768, reasoningOverride: 'off',
+      capabilities: userCaps(128000, 32768) }), plot())
+    expect(result.requestedOutputTokens).toBe(4096)
+    expect(result.options.maxTokens).toBe(4096)
+    expect(result.reservedTokens).toBe(result.inputUpperBoundTokens + 4096 + 512)
+  })
+  it('keeps the smaller user output limit below the verified model limit', () => {
+    const result = plan(model({ modelName: 'gpt-4-turbo', maxTokens: 2048, reasoningOverride: 'off' }), plot())
+    expect(result.requestedOutputTokens).toBe(2048)
+  })
+  it('does not narrow the output by the input occupancy when half the author context fits it', () => {
+    const result = plan(deepseek({ maxTokens: 4000, capabilities: userCaps(8192, 4000) }), plot('A'.repeat(10000)))
+    expect(result.requestedOutputTokens).toBe(4000)
+  })
+  it('sends input beyond the verified model context and leaves the decision to the provider', () => {
+    const profile = model({ modelName: 'gpt-3.5-turbo', maxTokens: 4096, reasoningOverride: 'off' })
+    expect(plan(profile, plot('A'.repeat(20000))).requestedOutputTokens).toBe(4096)
+  })
+  it('keeps the Silicon V4 full-context reservation and the author output limit for any input', () => {
+    const profile = { ...silicon(), reasoningOverride: 'off' as const, capabilities: userCaps(8192, 3000) }
+    const result = plan(profile, plot())
+    expect(result.requestedOutputTokens).toBe(3000)
+    expect(result.reservedTokens).toBe(1_048_576)
+    const large = plan(profile, plot('A'.repeat(1_100_000)))
+    expect(large.requestedOutputTokens).toBe(3000)
+    expect(large.reservedTokens).toBe(large.inputUpperBoundTokens + 3000 + 512)
+  })
+  it('treats the root output ceiling as before and ignores the remaining liability', () => {
+    expect(plan(deepseek({ maxTokens: 100000 }), plot()).requestedOutputTokens).toBe(32768)
+    const budget = ledger(); budget.policy.maxTokenLiability = 4096
+    expect(plan(deepseek({ maxTokens: 16384 }), plot(), budget).requestedOutputTokens).toBe(16384)
+  })
+})
+
+describe('S07 semantic pre-dispatch integration', () => {
+  const known = () => model({ provider: 'deepseek', baseUrl: 'https://api.deepseek.com', modelName: 'deepseek-v4-flash', maxTokens: 16384 })
+  const draft = (requestedUnits: number): GenerationTask => ({ ...task,
+    budgetDemand: { kind: 'draft-units', writingLanguage: 'zh-CN', requestedUnits, segmentable: false } })
+  it('sizes 5000 Chinese units above the former 8K cap with an explicit decision', () => {
+    const result = plan(known(), draft(5000))
+    expect(result.requestedOutputTokens).toBeGreaterThan(8192)
+    expect(result.options.maxTokens).toBe(result.budgetDecision?.reservedOutputTokens)
+    expect(result.budgetDecision).toMatchObject({ decision: 'ready', requestedQuantity: 5000, selectedQuantity: 5000 })
+    expect(result.reservedTokens).toBe(result.inputUpperBoundTokens + result.requestedOutputTokens + 512)
+  })
+  it('sends an indivisible draft at the author output limit and keeps its length a soft target', () => {
+    const result = plan({ ...known(), maxTokens: 1024 }, draft(5000))
+    expect(result.options.maxTokens).toBe(1024)
+    expect(result.budgetDecision).toMatchObject({ decision: 'ready', requestedQuantity: 5000, selectedQuantity: 5000 })
+  })
+  it('returns a pre-dispatch split for 200 structured items without editing author inputs', () => {
+    const input: GenerationTask = { ...task, output: 'structured-data', budgetDemand: { kind: 'structured-items', writingLanguage: 'zh-CN', requestedItems: 200 } }
+    const bytes = JSON.stringify(input)
+    expect(() => plan(known(), input)).toThrow('TASK_BUDGET_SCOPE_SPLIT_REQUIRED:')
+    expect(JSON.stringify(input)).toBe(bytes)
+  })
+  it('cannot treat an unknown model plus a large user limit as capability proof', () => {
+    const result = plan(model({ modelName: 'unknown-future-model', maxTokens: 128000,
+      capabilities: { contextWindowTokens: 128000, maxOutputTokens: 128000, reasoning: false, usage: true, structuredOutput: true } }),
+    draft(900))
+    expect(result.usagePolicy.canBoundTotalLiability).toBe(false)
+    expect(result.budgetDecision?.reasons).toContainEqual({ code: 'model-capability-unknown', selected: true })
+  })
+  it('keeps dense required evidence intact and sends it beside a small author context setting', () => {
+    const input = { ...draft(900), messages: [{ role: 'user' as const, content: '作者明确事实\r\n'.repeat(1000) }] }
+    const original = JSON.stringify(input)
+    expect(plan({ ...known(), capabilities: { contextWindowTokens: 32768, maxOutputTokens: 16384, reasoning: false, structuredOutput: false, usage: false } }, input).options.maxTokens).toBe(16384)
+    expect(JSON.stringify(input)).toBe(original)
+  })
+  it('rejects physical fields hidden inside semantic demand', () => {
+    const input = draft(900)
+    Object.assign(input.budgetDemand!, { maxTokens: 9 })
+    expect(() => plan(known(), input)).toThrow('GENERATION_SEMANTIC_TASK_INVALID')
+  })
+})
+
+describe('semantic demand with shared reasoning completion', () => {
+  const profile = () => model({ provider: 'deepseek', baseUrl: 'https://api.deepseek.com',
+    modelName: 'deepseek-flash', temperature: 0, maxTokens: 16384, reasoningOverride: 'high',
+    capabilities: { contextWindowTokens: 1048576, maxOutputTokens: 393216, reasoning: true, structuredOutput: true, usage: true },
+    reasoningMapping: { adapter: 'deepseek-v4-thinking', supportedEfforts: ['off', 'high'],
+      providerValues: { off: 'disabled', high: 'high' } } })
+  const outline: GenerationTask = { purpose: 'chapter-draft-short-outline', output: 'visible-text', reasoningStage: 'planning',
+    messages: [{ role: 'user', content: 'x'.repeat(33446) }],
+    budgetDemand: { kind: 'draft-units', writingLanguage: 'zh-CN', requestedUnits: 500, segmentable: false } }
+
+  it('reserves the physical ceiling while keeping the 500-unit semantic demand and unknown liability', () => {
+    const original = JSON.stringify(outline)
+    const result = plan(profile(), outline)
+    expect(result.budgetDecision).toMatchObject({ decision: 'ready', requestedQuantity: 500, selectedQuantity: 500,
+      requestedOutputTokens: 1712, reservedOutputTokens: 16384, reservationLiabilityTokens: 50410 })
+    expect(result).toMatchObject({ inputUpperBoundTokens: 33514, requestedOutputTokens: 16384,
+      reservedTokens: 50410, reasoningUpperBoundTokens: 0,
+      usagePolicy: { reasoning: 'unknown', canBoundTotalLiability: false } })
+    expect(result.budgetDecision?.reasons).toContainEqual({ code: 'liability-bound-unknown', selected: true })
+    expect(result.budgetDecision?.reasons).toContainEqual({ code: 'output-allocation-ceiling', valueTokens: 16384, selected: true })
+    expect(result.options).toMatchObject({ maxTokens: 16384, temperature: 0,
+      reasoning: { adapter: 'deepseek-v4-thinking', thinking: 'enabled', reasoningEffort: 'high' } })
+    expect(JSON.stringify(outline)).toBe(original)
+  })
+
+  it.each([
+    ['chapter-draft', 'drafting', 1000],
+    ['chapter-draft-continuation', 'drafting', 150],
+    ['chapter-draft-no-progress-recovery', 'drafting', 1],
+    ['chapter-draft-condense', 'drafting', 1000],
+  ] as const)('uses the same allocation for %s', (purpose, reasoningStage, requestedUnits) => {
+    const result = plan(profile(), { ...outline, purpose, reasoningStage,
+      budgetDemand: { kind: 'draft-units', writingLanguage: 'zh-CN', requestedUnits, segmentable: false } })
+    expect(result.options.maxTokens).toBe(16384)
+    expect(result.budgetDecision?.requestedOutputTokens).toBe(512 + Math.ceil(requestedUnits * 12 / 5))
+  })
+
+  it.each(['chapter-blueprint-directory', 'structured-syntax-repair'])('allocates shared completion for %s', purpose => {
+    const result = plan(profile(), { ...outline, purpose, output: 'structured-data',
+      budgetDemand: { kind: 'structured-items', writingLanguage: 'zh-CN', requestedItems: 1 } })
+    expect(result.budgetDecision).toMatchObject({ requestedOutputTokens: 3584, reservedOutputTokens: 16384 })
+  })
+
+  it.each(['user-output', 'root-output'] as const)('honors a lower %s ceiling for every draft size', limit => {
+    const bounded = profile(), budget = ledger()
+    if (limit === 'user-output') bounded.maxTokens = 2000
+    if (limit === 'root-output') budget.policy.maxOutputPerRequest = 2000
+    for (const requestedUnits of [500, 1000]) {
+      expect(plan(bounded, { ...outline, budgetDemand: { kind: 'draft-units', writingLanguage: 'zh-CN', requestedUnits, segmentable: false } }, budget)
+        .options.maxTokens).toBe(2000)
+    }
+  })
+
+  it.each(['user-context', 'root-remaining'] as const)('does not narrow the output by the %s', limit => {
+    const bounded = profile(), budget = ledger()
+    if (limit === 'user-context') bounded.capabilities = { contextWindowTokens: 36026, maxOutputTokens: 393216,
+      reasoning: true, structuredOutput: true, usage: true }
+    if (limit === 'root-remaining') budget.policy.maxTokenLiability = 36026
+    expect(plan(bounded, outline, budget).options.maxTokens).toBe(16384)
+  })
+
+  it('honors the verified model output below the user limit for any input', () => {
+    const bounded = model({ modelName: 'gpt-3.5-turbo', maxTokens: 100000 })
+    for (const content of ['outline', 'x'.repeat(13805), 'x'.repeat(33446)]) {
+      expect(plan(bounded, { ...outline, messages: [{ role: 'user', content }] }).options.maxTokens).toBe(4096)
+    }
+  })
+
+  it('does not treat an absent directive or an unsupported off request as disabled thinking', () => {
+    const unsupported = { ...profile(), reasoningMapping: undefined }
+    for (const reasoningOverride of ['auto', 'off'] as const) {
+      const result = plan({ ...unsupported, reasoningOverride }, outline)
+      expect(result.options.reasoning).toBeUndefined()
+      expect(result.options.maxTokens).toBe(16384)
+      expect(result.usagePolicy).toMatchObject({ reasoning: 'unknown', canBoundTotalLiability: false })
+    }
+  })
+
+  it.each(['off', 'none', 'disabled', 'high'])('uses the actual OpenAI directive %s', reasoningEffort => {
+    const result = plan({ ...profile(), reasoningMapping: { adapter: 'openai-reasoning-effort',
+      supportedEfforts: ['high'], providerValues: { high: reasoningEffort } } }, outline)
+    expect(result.options.maxTokens).toBe(16384)
+    expect(result.usagePolicy.canBoundTotalLiability).toBe(false)
+  })
+
+  it('sends the output limit, not the semantic estimate, for disabled, numeric and separate-output reasoning', () => {
+    for (const [bounded, limit] of [
+      [{ ...profile(), reasoningOverride: 'off' as const }, 16384],
+      [{ ...profile(), reasoningMapping: { adapter: 'openai-thinking-budget' as const,
+        supportedEfforts: ['high' as const], providerValues: { high: 4096 } } }, 16384],
+      [{ ...gemini(), maxTokens: 16384 }, 16384],
+      [{ ...gemini(), modelName: 'gemini-unknown', maxTokens: 16384 }, 16384],
+      [{ ...silicon(), reasoningOverride: 'high' as const }, 8192],
+    ] as const) {
+      expect(plan(bounded, outline).options.maxTokens).toBe(limit)
+    }
+    const envelope = plan({ ...silicon(), reasoningOverride: 'high' }, outline)
+    expect(envelope.reservedTokens).toBe(1048576)
+    expect(envelope.reasoningUpperBoundTokens).toBe(1048576 - 33514 - 8192 - 512)
+  })
+})

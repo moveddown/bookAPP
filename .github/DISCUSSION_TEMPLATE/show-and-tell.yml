@@ -1,0 +1,24 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        分享一个你愿意公开的写作片段、工作方法或演示。写下其他作者可以学到什么，其余字段按需填写。请勿上传未公开的正文或凭证。
+
+        Share a writing example, workflow or demo. Use a public sample and omit private manuscript text and credentials.
+  - type: textarea
+    id: showcase
+    attributes:
+      label: 你想分享什么？ / What would you like to share?
+      description: 简述你做了什么即可。截图和链接选填。 A short story about what you tried is enough. Screenshots and links are optional.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 其他作者可以怎样试？ / How can another writer try it?
+      placeholder: 可选。可以写版本、起点、步骤和可观察的结果。 Optional. Include the version, starting point, steps and one observable result.
+  - type: textarea
+    id: feedback
+    attributes:
+      label: 想听哪方面的反馈？ / What feedback would help?
+      placeholder: 可选。写下希望其他作者帮你判断的一件事。 Optional. Name one decision another writer could help you make.

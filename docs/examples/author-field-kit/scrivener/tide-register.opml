@@ -1,0 +1,27 @@
+<opml version="2.0">
+  <head>
+    <title>The tide register — reverse outline</title>
+  </head>
+  <body>
+    <outline text="Part I — A missing hour">
+      <outline text="At low water">
+        <outline text="Mara reads 04:10 on the tide register" />
+        <outline text="Ivo brings a receipt stamped 05:10" />
+      </outline>
+      <outline text="The wrong witness">
+        <outline text="The witness identifies the green boat" />
+        <outline text="Mara learns the boat was repainted after dawn" />
+      </outline>
+    </outline>
+    <outline text="Part II — A public correction">
+      <outline text="Paper trail">
+        <outline text="Mara compares ink on the duplicate" />
+        <outline text="Ivo finds the loose type for the hour" />
+      </outline>
+      <outline text="Second bell">
+        <outline text="The ferryman refuses to amend the original" />
+        <outline text="Mara files the duplicate with a signed correction" />
+      </outline>
+    </outline>
+  </body>
+</opml>
