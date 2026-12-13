@@ -592,6 +592,10 @@ export interface LLMChannels {
     args: [request: LocalContextWindowRequest]
     return: number | null
   }
+  'llm:codex-status': {
+    args: []
+    return: import('./codex').CodexStatus
+  }
   'llm:list-models': {
     args: []
     return: ModelProfile[]
@@ -825,7 +829,8 @@ export interface TokenUsage {
 export interface ModelProfile {
   id: string
   name: string
-  provider: 'openai' | 'gemini' | 'deepseek' | 'ollama' | 'bigmodel' | 'bigmodel-anthropic' | 'novelai' | 'xai' | 'siliconflow' | 'custom'
+  codexEffort?: string
+  provider: 'codex' | 'openai' | 'gemini' | 'deepseek' | 'ollama' | 'bigmodel' | 'bigmodel-anthropic' | 'novelai' | 'xai' | 'siliconflow' | 'custom'
   protocol: ModelProtocol
   modelName: string
   apiKey: string

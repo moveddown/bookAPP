@@ -1,6 +1,6 @@
 import type { ProviderReasoningDirective } from './reasoning-types'
 
-export const MODEL_PROTOCOLS = ['openai', 'openai-responses', 'gemini', 'anthropic'] as const
+export const MODEL_PROTOCOLS = ['codex', 'openai', 'openai-responses', 'gemini', 'anthropic'] as const
 export type ModelProtocol = typeof MODEL_PROTOCOLS[number]
 
 export type ModelProtocolFamily = 'openai' | 'gemini' | 'anthropic'
@@ -21,6 +21,7 @@ const OPENAI_CHAT_REASONING_ADAPTERS = [
 ] as const satisfies readonly ReasoningAdapter[]
 
 export const MODEL_PROTOCOL_TRAITS = {
+  codex: { family: 'openai', embedding: null, reasoningAdapters: [] },
   openai: { family: 'openai', embedding: 'openai', reasoningAdapters: OPENAI_CHAT_REASONING_ADAPTERS },
   'openai-responses': { family: 'openai', embedding: 'openai', reasoningAdapters: ['openai-reasoning-effort'] },
   gemini: { family: 'gemini', embedding: 'gemini', reasoningAdapters: ['gemini-thinking-budget', 'gemini-thinking-level'] },

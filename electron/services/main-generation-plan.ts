@@ -221,7 +221,7 @@ export function assertSemanticGenerationTask(task: GenerationTask): void {
 const TOTAL_LIABILITY_UPPER_BOUND_TOKENS = 1_048_576
 
 function resolvePhysicalLiability(model: ModelProfile, creativeStrategy: CreativeStrategy, stage: GenerationReasoningStage) {
-  const endpoint = new URL(model.baseUrl)
+  const endpoint = new URL(model.protocol === 'codex' ? 'codex://chatgpt' : model.baseUrl)
   const official = endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password && !endpoint.port
   const host = official ? endpoint.hostname : ''
   const openai = host === 'api.openai.com' && modelProtocolTraits(model.protocol).family === 'openai'

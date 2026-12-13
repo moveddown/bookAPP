@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { ModelProfile } from '../../../src/shared/ipc-channels'
-import type { ModelProtocol } from '../../../src/shared/model-protocols'
+import type { ModelProtocol as Protocol } from '../../../src/shared/model-protocols'
 
 type IpcHandler = (...args: unknown[]) => Promise<unknown>
 
@@ -29,6 +29,7 @@ import { rendered } from './rendered-failure'
 const API_KEY = 'sk-live-secret-key-1141'
 const SHOWN_LIMIT = 2_000
 
+type ModelProtocol = Exclude<Protocol, 'codex'>
 const PROTOCOLS: ModelProtocol[] = ['openai', 'anthropic', 'gemini', 'openai-responses']
 
 function modelFor(protocol: ModelProtocol, apiKey: string): ModelProfile {

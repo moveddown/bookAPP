@@ -1,3 +1,4 @@
+import { CODEX_ERRORS } from '../../shared/codex'
 import type { ErrorDisplayLocale, Locale } from '../../i18n/types'
 import { catalogNote, failureText, knownAppErrorMessage } from '../../i18n/app-errors'
 import { note, type AuthorNote } from '../../shared/failure'
@@ -65,6 +66,7 @@ export type GenerationFailureCategory =
   | 'provider-length'
   | 'provider-context'
   | 'provider-auth'
+  | 'codex'
   | 'network'
   | 'storage'
   | 'cancelled'
@@ -118,6 +120,7 @@ export function classifyGenerationFailure(
     || code.includes('TASK_BUDGET_SCOPE_SPLIT_REQUIRED')
   ) return 'capacity-preflight'
   if (code.includes('GENERATION_CONTEXT_LENGTH_EXCEEDED')) return 'provider-context'
+  if (CODEX_ERRORS.some(reason => code.includes(reason))) return 'codex'
   if (code.includes('GENERATION_PROVIDER_AUTH_FAILED')) return 'provider-auth'
   if (CAPACITY_FAILURES.has(code)) return 'capacity-preflight'
   if (BUDGET_FAILURES.has(code)) return 'budget-exhausted'
@@ -127,7 +130,7 @@ export function classifyGenerationFailure(
 }
 
 export function isTerminalProviderCategory(category: GenerationFailureCategory): boolean {
-  return category === 'provider-context' || category === 'provider-auth'
+  return category === 'codex' || category === 'provider-context' || category === 'provider-auth'
 }
 
 export function terminalProviderFailureText(error: unknown, locale: ErrorDisplayLocale): string | undefined {
@@ -207,6 +210,7 @@ function failureCategoryLabel(category: GenerationFailureCategory, locale: Local
     'budget-exhausted': ['父任务预算', 'Parent task budget'],
     'provider-length': ['服务商长度终止', 'Provider length stop'],
     'provider-context': ['服务商上下文超长', 'Provider context limit'],
+    codex: ['Codex 已停止', 'Codex stopped'],
     'provider-auth': ['服务商拒绝 API Key', 'Provider rejected API key'],
     network: ['网络', 'Network'],
     storage: ['保存', 'Storage'],

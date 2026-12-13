@@ -1,3 +1,4 @@
+import { subscriptionActive } from '../../../shared/codex'
 import { useId, useRef, useState } from 'react'
 import { ArrowRight, Plus } from 'lucide-react'
 import { MODEL_STAGES, isGenerationModel, routeStageModel, type ModelStage } from '../../../shared/model-stage-routing'
@@ -85,6 +86,11 @@ export default function StageModelsSection() {
 
   return (
     <>
+      {subscriptionActive(models, { defaultModelId, stageModelIds }) && (
+        <Notice tone="warn" title={text('Codex 订阅模式', 'Codex subscription mode', 'Codex サブスクリプション')}>
+          {text('非 Codex 分工会在生成前停止。若要恢复 API 调用，请先将默认和所有分工切换到非 Codex 模型。', 'Non-Codex stages will stop before generation. Remove Codex from all assignments and the default to resume API use.', 'Codex 以外の工程は生成前に停止します。API を再開するにはすべての Codex 設定を解除してください。')}
+        </Notice>
+      )}
       {single && (
         <Notice tone="info" title={text('只有一个生成模型时，各环节都用它', 'With one generation model, every stage uses it', '生成モデルが1つのときはすべての工程で使います。')} actions={toModels}>
           {text('在「AI 模型」里再添加一个，就能给环节分工。', 'Add another in AI models to split the work.', '「AIモデル」で別のモデルを追加すると、工程ごとに割り当てられます。')}

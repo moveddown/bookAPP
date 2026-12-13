@@ -6,6 +6,8 @@ dist
 dist-electron
 release
 electron/security/*.exe
+electron/security/darwin-safe-file-system
+electron/security/darwin-safe-file-system.*.tmp
 
 # 日志
 logs

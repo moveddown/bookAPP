@@ -1,4 +1,6 @@
 import { useCallback, useState, useEffect, useEffectEvent, useId, useLayoutEffect, useRef } from 'react'
+import { ipc } from '../../services/ipc-client'
+import type { CodexStatus } from '../../shared/codex'
 import { Save, Settings2, Zap, Eye, EyeOff, ChevronDown, RotateCcw } from 'lucide-react'
 import { useLLMStore } from '../../stores/llm-store'
 import type { DiscoveredModel, ModelDiscoveryErrorCode, ModelProfile } from '../../shared/ipc-channels'
@@ -41,6 +43,7 @@ type ModelDiscoveryState =
   | { status: 'failed', errorCode: ModelDiscoveryErrorCode }
 
 const PROVIDER_OPTIONS: ReadonlyArray<{ provider: ModelProfile['provider'], label: readonly [string, string, string] }> = [
+  { provider: 'codex', label: ['Codex（ChatGPT 订阅）', 'Codex (ChatGPT subscription)', 'Codex（ChatGPT サブスクリプション）'] },
   { provider: 'openai', label: ['OpenAI', 'OpenAI', 'OpenAI'] },
   { provider: 'novelai', label: ['NovelAI', 'NovelAI', 'NovelAI'] },
   { provider: 'deepseek', label: ['DeepSeek', 'DeepSeek', 'DeepSeek'] },
@@ -164,6 +167,22 @@ export function ModelForm({
     }, AUTO_DISCOVERY_DELAY_MS)
   }
 
+  const isCodex = model.provider === 'codex'
+  const [status, setStatus] = useState<CodexStatus>()
+  const [refresh, setRefresh] = useState(0)
+  const selected = status?.models.find(m => m.name === model.modelName)
+  useEffect(() => {
+    if (!isCodex) return
+    let current = true
+    setStatus(undefined)
+    void ipc.invoke('llm:codex-status').then(value => {
+      if (current) setStatus(value)
+    }).catch(() => {
+      if (current) setStatus({ installed: false, chatgpt: false, models: [] })
+    })
+    return () => { current = false }
+  }, [isCodex, refresh])
+
   const usage = modelUsage(model)
   const isGeneration = usage === 'generation'
   const embeddingOptions = normalizeEmbeddingOptions(model.embeddingOptions)
@@ -171,7 +190,7 @@ export function ModelForm({
   const preset = presetMap.get(model.provider)
   const providerOptions = PROVIDER_OPTIONS.filter(({ provider }) => usage === 'rerank'
     ? provider === 'custom' || Boolean(presetMap.get(provider)?.rerankModels?.length)
-    : usage === 'generation' || provider !== 'bigmodel-anthropic')
+    : usage === 'generation' || (provider !== 'codex' && provider !== 'bigmodel-anthropic'))
 
   const setRetrievalModelName = (modelName: string) => {
     if (modelName === model.modelName) return
@@ -234,9 +253,12 @@ export function ModelForm({
   const handleProviderChange = (provider: ModelProfile['provider']) => {
     const p = presetMap.get(provider)
     invalidateDiscovery()
+    setTestResult(null)
+    setConnected(false)
     const selection = {
+      codexEffort: undefined,
       provider,
-      protocol: (p?.protocol ?? 'openai') as ModelProfile['protocol'],
+      protocol: (provider === 'codex' ? 'codex' : p?.protocol ?? 'openai') as ModelProfile['protocol'],
       baseUrl: p?.baseUrl ?? '',
       apiKey: '',
       modelName: usage === 'rerank' ? p?.rerankModels?.[0] ?? '' : '',
@@ -379,8 +401,9 @@ export function ModelForm({
   const contextWindow = isGeneration ? resolveContextWindow(model) : null
   const keyMissing = !hasRequiredApiKey(model)
   const missingForSave = [
-    !model.baseUrl.trim() && 'base_url',
-    keyMissing && 'API Key',
+    !isCodex && !model.baseUrl.trim() && 'base_url',
+    !isCodex && keyMissing && 'API Key',
+    isCodex && !selected?.efforts.includes(model.codexEffort ?? '') && text('可用模型和推理强度', 'available model and effort', '利用可能なモデルと推論強度'),
     !model.modelName.trim() && text('模型名称', 'model name', 'モデル名'),
   ].filter((field): field is string => Boolean(field))
 
@@ -412,7 +435,7 @@ export function ModelForm({
             {providerOptions.map(({ provider, label }) => <option key={provider} value={provider}>{text(...label)}</option>)}
           </NativeSelect>
         </div>
-        {usage !== 'rerank' && (
+        {!isCodex && usage !== 'rerank' && (
           <div>
             <Label>{text('调用协议', 'Protocol', '通信プロトコル')}</Label>
             <NativeSelect className={SETTINGS_FIELD}
@@ -428,6 +451,35 @@ export function ModelForm({
         )}
       </div>
 
+      {isCodex ? (
+        <div className="space-y-3 text-sm">
+          <p role="status">{!status ? text('正在检查 Codex CLI…', 'Checking Codex CLI…', 'Codex CLI を確認中…')
+            : !status.installed ? text('未找到 Codex CLI', 'Codex CLI unavailable', 'Codex CLI が見つかりません')
+              : !status.chatgpt ? text('CLI 已安装 · 无法确认 ChatGPT 登录，请运行 codex login', 'CLI installed · Check ChatGPT sign-in with codex login', 'CLI インストール済み · codex login でログインを確認してください')
+                : text('CLI 已安装 · ChatGPT 已登录', 'CLI installed · ChatGPT signed in', 'CLI インストール済み · ChatGPT ログイン済み')}</p>
+          <p>{status?.verified?.includes(model.modelName)
+            ? text('本次运行中该模型已成功生成', 'Generated successfully this session', '今回の起動中に生成成功')
+            : text('本次运行尚未验证该模型的真实生成', 'Generation unverified this session', '今回の起動中は生成未確認')}</p>
+          {status?.chatgpt && !status.models.length && <p>{text('未获取到模型，请检查网络后刷新。','No models returned. Check the network and refresh.', 'モデルがありません。接続を確認してください。')}</p>}
+          <Label>{text('模型名称', 'Model name', 'モデル名')}</Label>
+          <NativeSelect className={SETTINGS_FIELD} value={selected?.name ?? ''} onChange={event => {
+            const choice = status?.models.find(m => m.name === event.target.value)
+            if (choice) onChange({ ...applyModelProfileSelection(model, { modelName: choice.name }),
+              codexEffort: choice.efforts.includes(choice.defaultEffort) ? choice.defaultEffort : choice.efforts[0] })
+          }}>
+            <option value="" disabled>{text('请选择模型', 'Choose a model', 'モデルを選択')}</option>
+            {status?.models.map(m => <option key={m.name} value={m.name}>{m.name}</option>)}
+          </NativeSelect>
+          <Label>{text('推理强度', 'Reasoning effort', '推論強度')}</Label>
+          <NativeSelect className={SETTINGS_FIELD} disabled={!selected} value={model.codexEffort ?? ''} onChange={e => up('codexEffort', e.target.value)}>
+            <option value="" disabled>—</option>
+            {selected?.efforts.map(e => <option key={e} value={e}>{e}</option>)}
+          </NativeSelect>
+          <p className="text-xs">{text('设为默认或分工模型后，将阻止其他生成接口、向量检索和重排，避免额外费用。请将各分工设为 Codex 或跟随 Codex 默认模型。检查状态不会生成正文。',
+            'As a default or stage model, Codex blocks other generation services, embeddings and reranking. Use Codex for all stages. Status checks do not generate text.',
+            '既定または工程に設定すると、他の生成サービス、ベクトル検索と再ランクを停止します。状態確認では生成しません。')}</p>
+        </div>
+      ) : <>
       <div>
         <Label>{text('base_url', 'base_url', 'base_url')}</Label>
         <Input className={SETTINGS_FIELD}
@@ -474,6 +526,8 @@ export function ModelForm({
         onRefresh={() => { if (canDiscover(model)) void handleDiscoverModels() }}
       />
 
+      </>}
+
       {usage === 'embedding' && model.provider === 'siliconflow' && model.modelName === 'BAAI/bge-m3' && (
         <div className="rounded-lg p-3 space-y-2" style={{ border: '1px solid var(--rule)', backgroundColor: 'var(--sunken)' }}>
           <p className="text-xs" style={{ color: 'var(--ink-2)' }}>
@@ -514,12 +568,12 @@ export function ModelForm({
         </div>
       )}
 
-      {isGeneration && (
+      {isGeneration && !isCodex && (
         <ProjectCreativeStrategySettings />
       )}
-      {isGeneration && <ModelCapabilitySources model={model} />}
+      {isGeneration && !isCodex && <ModelCapabilitySources model={model} />}
 
-      {isGeneration && (
+      {isGeneration && !isCodex && (
         <div className="rounded-lg border border-[var(--rule)]" data-model-advanced-settings>
           <button
             type="button"
@@ -645,11 +699,11 @@ export function ModelForm({
         <Button
           variant="secondary"
           size="sm"
-          onClick={handleTest}
-          disabled={testing || missingForSave.length > 0}
+          onClick={isCodex ? () => setRefresh(n => n + 1) : handleTest}
+          disabled={isCodex ? !status : testing || missingForSave.length > 0}
         >
           <Zap size={13} />
-          {testing ? text('测试中...', 'Testing...', 'テスト中…') : text('测试连接', 'Test connection', '接続をテスト')}
+          {isCodex ? text('刷新状态', 'Refresh status', '状態を更新') : testing ? text('测试中...', 'Testing...', 'テスト中…') : text('测试连接', 'Test connection', '接続をテスト')}
         </Button>
         <Button
           variant="primary"

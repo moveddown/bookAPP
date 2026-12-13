@@ -63,7 +63,7 @@ function endpointSubject(model: ModelProfile) {
   return {
     provider: model.provider,
     protocol: model.protocol,
-    endpoint: normalizeEndpoint(model.baseUrl),
+    endpoint: model.protocol === 'codex' ? 'codex://chatgpt' : normalizeEndpoint(model.baseUrl),
   }
 }
 
@@ -119,7 +119,7 @@ export function resolveModelExecutionCapabilityEvidence(
     contextWindowTokens: contextWindowTokens ?? null,
     maxOutputTokens,
     reasoning: verified?.reasoning ?? null,
-    structuredOutput: verified?.structuredOutput ?? resolveModelProfileStructuredOutput(model) ?? null,
+    structuredOutput: model.protocol === 'codex' ? true : verified?.structuredOutput ?? resolveModelProfileStructuredOutput(model) ?? null,
     usage: verified?.usage ?? null,
   }
 }
@@ -129,6 +129,7 @@ function modelRevision(model: ModelProfile): string {
     id: model.id,
     ...endpointSubject(model),
     modelName: model.modelName,
+    ...(model.protocol === 'codex' ? { codexEffort: model.codexEffort } : {}),
     temperature: model.temperature,
     maxTokens: model.maxTokens,
     capabilities: model.capabilities ?? null,

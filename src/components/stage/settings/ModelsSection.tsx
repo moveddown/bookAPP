@@ -1,3 +1,4 @@
+import { subscriptionActive } from '../../../shared/codex'
 import { useState, type ReactNode } from 'react'
 import { ExternalLink, Plus } from 'lucide-react'
 import type { ModelProfile } from '../../../shared/ipc-channels'
@@ -23,6 +24,7 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
   const [deleting, setDeleting] = useState<ModelProfile | null>(null)
   const retrieval = section.isEmbeddingSection
   const kind = retrieval ? text('检索模型', 'retrieval model', '検索モデル') : text('模型', 'model', 'モデル')
+  const subscription = useLLMStore(s => subscriptionActive(s.models, s))
   const embeddingMissing = useLLMStore(s => retrieval && s.loaded && !s.defaultEmbeddingModelId)
   const stagesAssigned = useLLMStore(s => !retrieval && MODEL_STAGES.some(stage => {
     const route = routeStageModel(stage, s)
@@ -53,7 +55,12 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
   return (
     <>
       {header(section.models.length > 0 ? add : null)}
-      {retrieval && (embeddingMissing
+      {subscription && (
+        <Notice tone="warn" title={text('Codex 订阅模式', 'Codex subscription mode', 'Codex サブスクリプション')}>
+          {text('默认或分工模型使用了 Codex。为避免额外费用，已暂停其他生成模型、向量检索和重排。写作可使用本地全文检索。请检查分工模型。', 'Codex is assigned. Other generation services, embeddings and reranking are paused to avoid extra charges. Local full-text search remains available. Check stage models.', '追加料金を防ぐため他の生成モデル、ベクトル検索と再ランクを停止しています。全文検索は利用できます。')}
+        </Notice>
+      )}
+      {retrieval && !subscription && (embeddingMissing
         ? (
           <Notice
             tone="warn"

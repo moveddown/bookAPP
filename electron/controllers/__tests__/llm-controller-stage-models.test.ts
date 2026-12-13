@@ -29,6 +29,7 @@ vi.mock('../../utils/config-utils', () => ({
 
 vi.mock('../../llm/llm-factory', () => ({ LLMFactory: { getProvider: vi.fn() } }))
 
+import { CodexProvider } from '../../llm/codex-provider'
 import { registerLLMController } from '../llm-controller'
 
 function handler(channel: string): IpcHandler {
@@ -130,4 +131,32 @@ describe('deleting a model that a stage uses', () => {
     await expect(handler('llm:delete-model')({}, 'reviewer')).resolves.toMatchObject({ success: true, stageModelIds: { planning: 'writer' } })
     expect(writes.map(write => write.path)).toEqual(['models.json'])
   })
+})
+
+it('restores Codex assignments and blocks mixed API execution before dispatch', async () => {
+  const profile = { id: 'subscription', name: '虚构', protocol: 'codex', provider: 'codex', purposes: ['generation'],
+    modelName: 'fiction', codexEffort: 'medium', apiKey: 'discard-me', baseUrl: 'https://example.invalid' }
+  await expect(handler('llm:save-model')({}, profile)).resolves.toEqual({ success: true })
+  await handler('llm:set-stage-model')({}, { stage: 'drafting', modelId: profile.id })
+  const { loadModel } = registerLLMController()
+  expect(loadModel(profile.id)).toMatchObject({ modelName: 'fiction', codexEffort: 'medium', apiKey: '', baseUrl: '' })
+  expect(() => loadModel('writer')).toThrow('CODEX_BLOCKED')
+  await handler('llm:set-default-model')({}, profile.id)
+  await expect(handler('llm:get-default-model')({})).resolves.toBe(profile.id)
+  await expect(handler('llm:get-stage-models')({})).resolves.toEqual({ drafting: profile.id })
+  await handler('llm:set-stage-model')({}, { stage: 'drafting', modelId: null })
+  expect(() => loadModel('reviewer')).toThrow('CODEX_BLOCKED')
+  await handler('llm:set-default-model')({}, 'writer')
+  expect(loadModel('writer')).toMatchObject({ name: 'Writer' })
+})
+
+it('uses status only for Codex connection checks', async () => {
+  const status = vi.spyOn(CodexProvider.prototype, 'status').mockResolvedValue({
+    installed: true, chatgpt: true, models: [{ name: 'fiction', efforts: ['medium'], defaultEffort: 'medium' }],
+  })
+  try {
+    await expect(handler('llm:test-connection')({}, { provider: 'codex', protocol: 'codex',
+      modelName: 'fiction', codexEffort: 'medium' })).resolves.toEqual({ success: true })
+    expect(status).toHaveBeenCalledOnce()
+  } finally { status.mockRestore() }
 })

@@ -125,7 +125,7 @@ describe('模型生成请求等得过传输层的默认超时', () => {
   }, 20_000)
 
   it('四种协议的 generate 与 generateStream：响应头来得比默认超时晚，结果与立刻回应时相同', async () => {
-    const cases = MODEL_PROTOCOLS.flatMap(protocol => (['generate', 'generateStream'] as const).map(mode => ({ protocol, mode })))
+    const cases = MODEL_PROTOCOLS.filter(protocol => protocol !== 'codex').flatMap(protocol => (['generate', 'generateStream'] as const).map(mode => ({ protocol, mode })))
     const results = await Promise.all(cases.map(async ({ protocol, mode }) => {
       let delay = 0
       const model = profile(protocol, await listen(upstream(res => { setTimeout(() => busy(res), delay) }).server))

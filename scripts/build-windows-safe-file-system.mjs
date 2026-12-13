@@ -28,7 +28,23 @@ export function compileWindowsSafeFileSystem(source, output) {
   }
 }
 
+// This entry point is shared by dev, build and Vitest on all platforms.
+function prepareDarwinHelper() {
+  const output = path.join(securityDirectory, 'darwin-safe-file-system')
+  const source = output + '.m'
+  if (existsSync(output)) {
+    const binary = statSync(output)
+    if (binary.mtimeMs >= statSync(source).mtimeMs && (binary.mode & 0o100)) return
+  }
+  const staging = `${output}.${process.pid}.tmp`
+  execFileSync('clang', ['-fobjc-arc', '-framework', 'Foundation', source, '-o', staging], {
+    stdio: 'inherit',
+  })
+  renameSync(staging, output)
+}
+
 export function setup() {
+  if (process.platform === 'darwin') return prepareDarwinHelper()
   if (process.platform !== 'win32') return
   if (existsSync(defaultOutput) && statSync(defaultOutput).mtimeMs >= statSync(defaultSource).mtimeMs) return
   compileWindowsSafeFileSystem(defaultSource, defaultOutput)

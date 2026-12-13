@@ -130,3 +130,16 @@ describe('knowledge-base channels that return a failure', () => {
     expect(appErrorMessage(shownLocale('zh-CN'), result.error)).toBe('知识库没能清空。请再点「清空知识库…」；还不行，请把这条提示反馈给我们。')
   })
 })
+
+it('suppresses configured embedding and reranking when any writing stage uses Codex', async () => {
+  const { readJsonFile } = await import('../../utils/config-utils')
+  const { getEmbeddingConfig, getRerankConfig } = await import('../kb-controller')
+  const profiles = [{ id: 'codex', provider: 'codex', protocol: 'codex', purposes: ['generation'] },
+    { id: 'external', provider: 'custom', protocol: 'openai', purposes: ['embedding', 'rerank'],
+      modelName: 'mock', baseUrl: 'https://example.invalid', apiKey: 'mock' }]
+  const config = { defaultEmbeddingModelId: 'external', defaultRerankModelId: 'external', stageModelIds: { review: 'codex' } }
+  vi.mocked(readJsonFile).mockImplementationOnce(() => config).mockImplementationOnce(() => profiles)
+    .mockImplementationOnce(() => config).mockImplementationOnce(() => profiles)
+  expect(getEmbeddingConfig()).toBeNull()
+  expect(getRerankConfig()).toEqual({ kind: 'none', reason: 'not-configured' })
+})

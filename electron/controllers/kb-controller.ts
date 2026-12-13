@@ -1,3 +1,4 @@
+import { subscriptionActive } from '../../src/shared/codex'
 import { app } from 'electron'
 import { handle } from '../ipc/handle'
 import { showOpenDialogInLastDirectory } from '../utils/remembered-dialog'
@@ -105,6 +106,7 @@ export function getEmbeddingConfig(): { protocol: EmbeddingProtocol; model: Embe
   if (!targetModelId) return null
 
   const models = normalizeModelProfiles(readJsonFile<StoredModelProfile[]>(MODELS_CONFIG_PATH, []))
+  if (subscriptionActive(models, config)) return null
   const model = models.find((m) => m.id === targetModelId)
   if (!model) return null
   if (!configuredEmbeddingModelId && !model.purposes.includes('embedding')) return null
@@ -119,6 +121,7 @@ export function getEmbeddingConfig(): { protocol: EmbeddingProtocol; model: Embe
 export function getRerankConfig(): RerankConfig {
   const config = readJsonFile<Record<string, unknown>>(GLOBAL_CONFIG_PATH, {})
   const models = readJsonFile<StoredModelProfile[]>(MODELS_CONFIG_PATH, [])
+  if (Array.isArray(models) && subscriptionActive(models, config)) return { kind: 'none', reason: 'not-configured' }
   return resolveRerankConfig({
     defaultRerankModelId: config.defaultRerankModelId,
     models: Array.isArray(models) ? normalizeModelProfiles(models) : [],

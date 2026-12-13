@@ -1,3 +1,4 @@
+import { isCodexError } from '../../src/shared/codex'
 import type Database from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
@@ -114,6 +115,7 @@ const PROVIDER_FAILURE_GENERATION_CODES: Readonly<Record<ProviderFailureCode, Ge
 }
 
 export function providerStreamFailureCode(error: string): GenerationFailureCode {
+  if (isCodexError(error)) return error
   if (Object.hasOwn(PROVIDER_FAILURE_GENERATION_CODES, error)) return PROVIDER_FAILURE_GENERATION_CODES[error as ProviderFailureCode]
   return error === 'LLM_STREAM_NETWORK_FAILED' || error === 'LLM_STREAM_UNREADABLE' || error === 'LLM_STREAM_INCOMPLETE'
     || /fetch failed|failed to fetch|network|ECONNRESET|ETIMEDOUT/iu.test(error)

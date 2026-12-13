@@ -20,6 +20,8 @@ import { sameModelIdentity, withLearnedContextWindow } from '../../src/shared/mo
 import { assignStageModel, availableGenerationModelId, isModelStage, parseStageModelIds, removeModelFromStages } from '../../src/shared/model-stage-routing'
 import type { RerankFailure } from '../../src/shared/knowledge-ranking'
 import { RerankError, requestOrder } from '../rerank'
+import { subscriptionActive } from '../../src/shared/codex'
+import { CodexProvider } from '../llm/codex-provider'
 import { LLMFactory } from '../llm/llm-factory'
 import { resolveGenerationParameters } from '../llm/generation-parameter-policy'
 import { ModelExecutionLeaseRegistry } from '../services/model-execution-lease'
@@ -90,7 +92,11 @@ function saveModelConfigs(models: ModelProfile[]) {
 
 function getModelConfig(modelId: string): ModelProfile | null {
   const models = loadModelConfigs()
-  return models.find((m) => m.id === modelId) ?? null
+  const model = models.find(m => m.id === modelId)
+  if (model && model.protocol !== 'codex' && subscriptionActive(models, loadGlobalConfigForUpdate())) {
+    throw new Error('CODEX_BLOCKED')
+  }
+  return model ?? null
 }
 
 function withStoredLearnedWindow(incoming: ModelProfile, stored: ModelProfile | undefined): ModelProfile {
@@ -140,10 +146,12 @@ export function registerLLMController() {
   const modelExecutionLeases = new ModelExecutionLeaseRegistry({ loadModel: getModelConfig })
   const modelDiscovery = new ModelDiscoveryService()
 
+  handle('llm:codex-status', () => new CodexProvider().status())
   handle('llm:list-models', async () => loadModelConfigs())
 
   handle('llm:discover-local-context-window', async (_event, request: LocalContextWindowRequest) => {
     try {
+      if (request.provider === 'codex' || request.protocol === 'codex') return null
       return await modelDiscovery.discoverLocalContextWindow(request)
     } catch {
       return null
@@ -152,6 +160,7 @@ export function registerLLMController() {
 
   handle('llm:discover-models', async (_event, request: ModelDiscoveryRequest) => {
     try {
+      if (request.provider === 'codex' || request.protocol === 'codex') return { success: false, reason: 'invalid_response' }
       return await modelDiscovery.discoverModels(request)
     } catch {
       return { success: false, reason: 'invalid_response' as const }
@@ -160,6 +169,13 @@ export function registerLLMController() {
 
   handle('llm:save-model', async (_event, model: ModelProfile) => {
     try {
+      if (model.provider === 'codex' || model.protocol === 'codex') {
+        if (model.provider !== 'codex' || model.protocol !== 'codex' || !model.modelName.trim() || !model.codexEffort
+          || !model.purposes.includes('generation') || model.purposes.some(p => p === 'embedding' || p === 'rerank')) {
+          throw new Error('CODEX_BLOCKED')
+        }
+        model = { ...model, baseUrl: '', apiKey: '', reasoningMapping: undefined, learnedContextWindow: undefined }
+      }
       if (model.reasoningMapping !== undefined && (!isReasoningMapping(model.reasoningMapping)
         || !reasoningAdapterFitsProtocol(model.protocol, model.reasoningMapping.adapter))) {
         throw new Error('INVALID_REASONING_MAPPING')
@@ -306,6 +322,13 @@ export function registerLLMController() {
     model: ModelProfile,
     creativeStrategy: LLMRequest['creativeStrategy'] = 'auto',
   ) => {
+    if (model.provider === 'codex' || model.protocol === 'codex') {
+      const status = await new CodexProvider().status()
+      if (!status.installed) return settingsFailure(new Error('CODEX_UNAVAILABLE'))
+      if (!status.chatgpt) return settingsFailure(new Error('CODEX_LOGIN'))
+      return status.models.some(m => m.name === model.modelName && m.efforts.includes(model.codexEffort ?? ''))
+        ? { success: true } : settingsFailure(new Error('CODEX_BLOCKED'))
+    }
     const timeoutMs = connectionTestTimeoutMs(model)
     const deadline = new AbortController()
     const timer = setTimeout(() => deadline.abort(), timeoutMs)

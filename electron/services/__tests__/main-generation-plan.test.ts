@@ -446,3 +446,12 @@ describe('semantic demand with shared reasoning completion', () => {
     expect(envelope.reasoningUpperBoundTokens).toBe(1048576 - 33514 - 8192 - 512)
   })
 })
+
+it('plans Codex text and structured requests without HTTP endpoint or API key', () => {
+  const profile = model({ provider: 'codex', protocol: 'codex', baseUrl: '', modelName: 'fiction', codexEffort: 'low' })
+  expect(plan(profile).options.responseFormat).toBeUndefined()
+  expect(plan(profile, { ...task, output: 'structured-data' }).options.responseFormat).toEqual({ type: 'json_object' })
+  const receipt = (codexEffort: string) => createModelExecutionLeaseReceipt({ ...profile, codexEffort },
+    { leaseId: 'mock', createdAt: 1, expiresAt: 1000 })
+  expect(receipt('low').modelRevision).not.toBe(receipt('high').modelRevision)
+})

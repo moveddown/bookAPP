@@ -53,6 +53,13 @@ export type StructuredGenerationFailureReason =
 const TERMINAL_FAILURE_REASONS: Readonly<Record<TerminalProviderFailureCode, StructuredGenerationFailureReason>> = {
   GENERATION_CONTEXT_LENGTH_EXCEEDED: 'context_length',
   GENERATION_PROVIDER_AUTH_FAILED: 'authentication',
+  CODEX_LOGIN: 'authentication',
+  CODEX_LIMIT: 'server_error',
+  CODEX_TIMEOUT: 'deadline',
+  CODEX_INCOMPLETE: 'server_error',
+  CODEX_UNAVAILABLE: 'server_error',
+  CODEX_BLOCKED: 'safety',
+  CODEX_TOOLS: 'safety',
 }
 
 export interface StructuredBatchLimits {

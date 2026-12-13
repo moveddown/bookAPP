@@ -166,6 +166,28 @@ afterEach(async () => {
 })
 
 describe('model discovery settings flow', () => {
+  it('selects Codex without API fields or a generation probe', async () => {
+    const discover = vi.fn()
+    const { saveModel } = await renderSettings(savedProfile(), discover)
+    const api = (window as unknown as { aiNovelAPI: TestVelaApi }).aiNovelAPI
+    api.invoke.mockImplementation(async channel => channel === 'llm:codex-status'
+      ? { installed: true, chatgpt: true, models: [{ name: 'fiction', efforts: ['low', 'high'], defaultEffort: 'low' }] }
+      : useLLMStore.getState().models)
+    await act(async () => { await page.getByRole('button', { name: /^编辑「/ }).click() })
+    const select = (value: string) => typeInto(document.querySelector<HTMLSelectElement>('select:has(option[value="' + value + '"])')!, value)
+    await select('codex')
+    await vi.waitFor(() => expect(document.body.textContent).toContain('ChatGPT 已登录'))
+    expect(document.querySelector('input[type="password"]')).toBeNull()
+    expect(document.body.textContent).not.toContain('base_url')
+    await select('fiction')
+    await select('high')
+    await act(async () => { await page.getByRole('button', { name: '保存配置' }).click() })
+    expect(saveModel).toHaveBeenCalledWith(expect.objectContaining({ provider: 'codex', protocol: 'codex',
+      apiKey: '', baseUrl: '', modelName: 'fiction', codexEffort: 'high' }))
+    expect(discover).not.toHaveBeenCalled()
+    expect(api.invoke.mock.calls.map(call => call[0])).not.toContain('llm:test-connection')
+  })
+
   it('previews and preserves separate Qwen thinking budgets after saving and reopening', async () => {
     const model = savedProfile({ baseUrl: 'https://api.siliconflow.cn/v1', modelName: 'Qwen/Qwen3.8-27B',
       maxTokens: 16384, reasoningOverride: 'medium' })

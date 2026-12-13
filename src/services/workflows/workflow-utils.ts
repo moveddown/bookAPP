@@ -1,3 +1,4 @@
+import { isCodexError } from '../../shared/codex'
 import type { StepCallbacks, WorkflowContext } from '../../stores/workflow-store'
 import type { AllInvokeChannels, InvokeChannel, ProjectSessionContext } from '../../shared/ipc-channels'
 import { ipc } from '../ipc-client'
@@ -54,7 +55,7 @@ export async function withRetry(
       if (cancelled && isWorkflowCancellation(err)) throw new WorkflowCancelledError(text('工作流已取消', 'Workflow was cancelled.'))
       const errMsg = err instanceof Error ? err.message : String(err)
       const code = finalizationStepErrorCode(errMsg) ?? errorCodeOf(err)
-      if (attempt < maxRetries && !cancelled && code !== 'GENERATION_PROVIDER_AUTH_FAILED') {
+      if (attempt < maxRetries && !cancelled && code !== 'GENERATION_PROVIDER_AUTH_FAILED' && !isCodexError(code)) {
         const reason = finalizationStepErrorCode(errMsg) ? '' : displayedErrorMessage(interfaceLocale, err)
         callbacks.log(text(
           `  ${label} 第${attempt + 1}次失败，正在重试...${reason && `（${reason}）`}`,

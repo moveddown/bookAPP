@@ -1,3 +1,4 @@
+import { CODEX_ERRORS } from './codex'
 import { hashAuthorText, isContentHash, sameProjectEpoch, type FrozenInputFingerprint, type ProjectEpoch } from './source-ref'
 
 export interface GenerationTransportDiagnostics {
@@ -98,7 +99,7 @@ export async function assertVisibleSnapshot(previous: VisibleArtifact, next: Vis
     || JSON.stringify(previous.fingerprint) !== JSON.stringify(next.fingerprint)) throw new Error('ARTIFACT_SNAPSHOT_CONFLICT')
 }
 
-export const TERMINAL_PROVIDER_FAILURE_CODES = ['GENERATION_CONTEXT_LENGTH_EXCEEDED', 'GENERATION_PROVIDER_AUTH_FAILED'] as const
+export const TERMINAL_PROVIDER_FAILURE_CODES = [...CODEX_ERRORS, 'GENERATION_CONTEXT_LENGTH_EXCEEDED', 'GENERATION_PROVIDER_AUTH_FAILED'] as const
 export type TerminalProviderFailureCode = typeof TERMINAL_PROVIDER_FAILURE_CODES[number]
 
 export const GENERATION_FAILURE_CODES = ['GENERATION_PROVIDER_FAILED', 'NETWORK_ERROR', ...TERMINAL_PROVIDER_FAILURE_CODES,
